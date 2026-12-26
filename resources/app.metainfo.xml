@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.github.encodedhelmet.Cadence</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>Cadence</name>
+  <summary>Play the music in your music folder</summary>
+  <description>
+    <p>Cadence plays the music in your music folder, shows the metadata of each track, and keeps playlists.</p>
+  </description>
+  <url type="homepage">https://github.com/encodedhelmet/Cadence</url>
+  <url type="vcs-browser">https://github.com/encodedhelmet/Cadence</url>
+  <launchable type="desktop-id">com.github.encodedhelmet.Cadence.desktop</launchable>
+  <provides>
+    <id>com.system76.CosmicApplication</id>
+    <binary>cadence</binary>
+  </provides>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+    <control>touch</control>
+  </supports>
+  <categories>
+    <category>COSMIC</category>
+    <category>AudioVideo</category>
+  </categories>
+  <keywords>
+    <keyword>music</keyword>
+  </keywords>
+  <content_rating type="oars-1.1" />
+</component>
