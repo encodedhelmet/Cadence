@@ -9,7 +9,7 @@
 use cosmic::iced::advanced::layout::{Limits, Node};
 use cosmic::iced::advanced::widget::{Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, overlay, renderer};
-use cosmic::iced::{Event, Length, Rectangle, Size, Vector, mouse, window};
+use cosmic::iced::{Event, Length, Rectangle, Size, Vector, mouse, touch, window};
 use cosmic::{Element, Renderer, Theme};
 use std::ops::Range;
 
@@ -236,12 +236,179 @@ impl<Message> Widget<Message, Theme, Renderer> for VirtualList<'_, Message> {
                     .overlay(tree, layout, renderer, viewport, translation)
             })
             .collect();
-        (!children.is_empty()).then(|| overlay::Group::with_children(children).overlay())
+        (!children.is_empty()).then(|| {
+            overlay::Element::new(Box::new(RowOverlays(overlay::Group::with_children(
+                children,
+            ))))
+        })
+    }
+}
+
+/// The overlays of the rows, which keep presses on a menu from the rows below.
+///
+/// libcosmic's context menu closes as soon as it sees a press while it is open. Its overlay is then
+/// gone before the button is released, still takes the button to be held when it opens again, and
+/// ignores the pointer. Without the press, the overlay closes the menu on release instead.
+struct RowOverlays<'a, Message>(overlay::Group<'a, Message, Theme, Renderer>);
+
+impl<Message> overlay::Overlay<Message, Theme, Renderer> for RowOverlays<'_, Message> {
+    fn layout(&mut self, renderer: &Renderer, bounds: Size) -> Node {
+        self.0.layout(renderer, bounds)
+    }
+
+    fn update(
+        &mut self,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+    ) {
+        self.0
+            .update(event, layout, cursor, renderer, clipboard, shell);
+        // Menus claim the pointer everywhere in the window, tooltips nowhere.
+        if self.mouse_interaction(layout, cursor, renderer) == mouse::Interaction::None {
+            return;
+        }
+        match event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            | Event::Touch(touch::Event::FingerPressed { .. }) => shell.capture_event(),
+            // Menus do not ask for this when they close.
+            Event::Mouse(mouse::Event::ButtonReleased(_))
+            | Event::Touch(touch::Event::FingerLifted { .. }) => shell.request_redraw(),
+            _ => (),
+        }
+    }
+
+    fn draw(
+        &self,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+    ) {
+        self.0.draw(renderer, theme, style, layout, cursor);
+    }
+
+    fn mouse_interaction(
+        &self,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        self.0.mouse_interaction(layout, cursor, renderer)
+    }
+
+    fn operate(&mut self, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
+        self.0.operate(layout, renderer, operation);
+    }
+
+    fn overlay<'a>(
+        &'a mut self,
+        layout: Layout<'a>,
+        renderer: &Renderer,
+    ) -> Option<overlay::Element<'a, Message, Theme, Renderer>> {
+        overlay::Overlay::overlay(&mut self.0, layout, renderer)
+    }
+
+    fn index(&self) -> f32 {
+        self.0.index()
     }
 }
 
 impl<'a, Message: 'a> From<VirtualList<'a, Message>> for Element<'a, Message> {
     fn from(list: VirtualList<'a, Message>) -> Self {
         Element::new(list)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cosmic::iced::advanced::{clipboard, renderer::Headless};
+    use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
+    use cosmic::iced::{Font, Pixels, Point};
+    use cosmic::widget::{self, menu};
+    use mouse::Button::{Left, Right};
+    use mouse::Event::{ButtonPressed, ButtonReleased, CursorMoved};
+
+    const WIDTH: u16 = 100;
+    const SIZE: Size = Size::new(400.0, 400.0);
+
+    fn list() -> Element<'static, &'static str> {
+        VirtualList::new(3, 100.0, |_| {
+            let button = |label, message| {
+                menu::menu_button(vec![widget::text::body(label).into()]).on_press_maybe(message)
+            };
+            let entry = Element::from(button("Entry", Some("entry")));
+            let folder = widget::RcElementWrapper::new(button("Folder", None).into());
+            let items = vec![menu::Tree::with_children(folder, vec![entry])];
+            let row = widget::space::horizontal().height(Length::Fill);
+            widget::context_menu(row, Some(items))
+                .item_width(menu::ItemWidth::Uniform(WIDTH))
+                .into()
+        })
+        .into()
+    }
+
+    /// Runs the list the way the application does: each event is handled before the next arrives.
+    struct Window {
+        cache: Option<Cache>,
+        renderer: Renderer,
+        cursor: Point,
+        messages: Vec<&'static str>,
+    }
+
+    impl Window {
+        fn send(&mut self, event: Event) {
+            let redraw = window::Event::RedrawRequested(std::time::Instant::now());
+            for event in [event, Event::Window(redraw)] {
+                let cache = self.cache.take().unwrap();
+                let mut ui = UserInterface::build(list(), SIZE, cache, &mut self.renderer);
+                let _ = ui.update(
+                    &[event],
+                    mouse::Cursor::Available(self.cursor),
+                    &mut self.renderer,
+                    &mut clipboard::Null,
+                    &mut self.messages,
+                );
+                self.cache = Some(ui.into_cache());
+            }
+        }
+
+        fn click(&mut self, button: mouse::Button, x: f32, y: f32) {
+            self.hover(x, y);
+            self.send(Event::Mouse(ButtonPressed(button)));
+            self.send(Event::Mouse(ButtonReleased(button)));
+        }
+
+        fn hover(&mut self, x: f32, y: f32) {
+            self.cursor = Point::new(x, y);
+            let position = self.cursor;
+            self.send(Event::Mouse(CursorMoved { position }));
+        }
+    }
+
+    #[tokio::test]
+    async fn submenus_open_again_after_a_click_outside() {
+        let renderer = Renderer::new(Font::default(), Pixels(14.0), Some("tiny-skia")).await;
+        let mut window = Window {
+            cache: Some(Cache::new()),
+            renderer: renderer.unwrap(),
+            cursor: Point::ORIGIN,
+            messages: Vec::new(),
+        };
+        window.hover(20.0, 50.0);
+        for opened in 1..=3 {
+            window.click(Right, 20.0, 50.0);
+            window.hover(40.0, 60.0);
+            window.click(Left, 40.0 + f32::from(WIDTH), 60.0);
+            assert_eq!(window.messages.len(), opened);
+
+            window.click(Right, 20.0, 50.0);
+            window.click(Left, 350.0, 350.0);
+        }
     }
 }
