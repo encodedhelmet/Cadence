@@ -1,7 +1,7 @@
 %global appid com.github.encodedhelmet.Cadence
 
 Name:           cadence
-Version:        0.1.5
+Version:        0.1.6
 Release:        1%{?dist}
 Summary:        Music player for the COSMIC desktop
 
@@ -75,6 +75,11 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{appid}.metai
 %{_metainfodir}/%{appid}.metainfo.xml
 
 %changelog
+* Sat Dec 26 2026 encodedhelmet - 0.1.6-1
+- Redesign the lyrics that follow the music, with smooth scrolling
+- Follow the music again by itself after scrolling through the lyrics
+- Hide the markers of singers, such as v1:, in lyrics
+
 * Sat Dec 26 2026 encodedhelmet - 0.1.5-1
 - Show lyrics in time with the music, by word where they have times for words
 - Look up lyrics online at LRCLIB, which can be turned off in the settings
