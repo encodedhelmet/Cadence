@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::export::{Format, Options};
 use crate::fl;
 use crate::message::Message;
 use crate::model::{DIALOG_INPUT, Dialog, PlaylistId, State};
+use cosmic::iced::{Alignment, Length};
 use cosmic::{Element, theme, widget};
 
 const MAX_WIDTH: f32 = 420.0;
@@ -34,6 +36,7 @@ pub fn view(state: &State) -> Option<Element<'_, Message>> {
             .primary_action(
                 widget::button::destructive(fl!("delete")).on_press(Message::DialogConfirm),
             ),
+        Dialog::ExportPlaylist(_, options) => export(*options),
     };
 
     let dialog = dialog
@@ -62,4 +65,46 @@ fn named<'a>(title: String, confirm: String, text: &'a str) -> widget::Dialog<'a
             widget::button::suggested(confirm)
                 .on_press_maybe(valid.then_some(Message::DialogConfirm)),
         )
+}
+
+fn export<'a>(options: Options) -> widget::Dialog<'a, Message> {
+    let spacing = theme::spacing();
+    let setting = |label: String, control: Element<'a, Message>| {
+        widget::row::with_capacity(2)
+            .push(widget::text::body(label).width(Length::Fill))
+            .push(control)
+            .spacing(spacing.space_s)
+            .align_y(Alignment::Center)
+    };
+    let format = widget::dropdown(
+        &Format::NAMES[..],
+        Some(options.format.index()),
+        move |index| {
+            Message::DialogExport(Options {
+                format: Format::ALL[index],
+                ..options
+            })
+        },
+    );
+    let relative = widget::toggler(options.relative).on_toggle(move |relative| {
+        Message::DialogExport(Options {
+            relative,
+            ..options
+        })
+    });
+    let explanation = if options.relative {
+        fl!("relative-paths-on")
+    } else {
+        fl!("relative-paths-off")
+    };
+    widget::dialog()
+        .title(fl!("export-playlist"))
+        .control(
+            widget::column::with_capacity(3)
+                .push(setting(fl!("format"), format.into()))
+                .push(setting(fl!("relative-paths"), relative.into()))
+                .push(widget::text::caption(explanation))
+                .spacing(spacing.space_s),
+        )
+        .primary_action(widget::button::suggested(fl!("export")).on_press(Message::DialogConfirm))
 }

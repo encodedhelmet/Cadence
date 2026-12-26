@@ -114,10 +114,29 @@ rename-playlist = Rename playlist
 delete-playlist = Delete playlist
 delete-playlist-title = Delete playlist?
 delete-playlist-body = “{ $name }” will be deleted. The music files stay where they are.
+export-playlist = Export playlist
+format = Format
+relative-paths = Relative paths
+relative-paths-on = The playlist also works after it was moved together with the music.
+relative-paths-off = The playlist works from any folder, but only on this computer.
+playlist = Playlist
+import-playlist = Import playlist…
+import-playlists = Import playlists
+import = Import
+playlists = Playlists
+all-files = All files
+import-too-large = the file is too large
+import-unrecognised = it is not a playlist that Cadence can read
+import-no-tracks = it lists no music files
+import-nothing-found = none of its tracks are in your library
+no-file-dialog = the file dialog is unavailable
+format-files = { $format } playlists
 playlist-name = Playlist name
 create = Create
 rename = Rename
 delete = Delete
+export = Export…
+save = Save
 cancel = Cancel
 
 # Placeholders
@@ -151,3 +170,18 @@ toast-playlists-unreadable = The playlists could not be read. The file was kept 
 toast-playlists-unsaved = The playlists could not be saved
 toast-added = Added “{ $title }” to { $playlist }
 toast-queued = Added “{ $title }” to the queue
+toast-exported = Exported “{ $name }” to { $file }
+toast-exported-absolute = Exported “{ $name }” to { $file } with absolute paths, as its folder is unknown
+toast-export-failed = Could not export “{ $name }”: { $reason }
+toast-imported = Imported { $found ->
+    [one] { $found } track
+   *[other] { $found } tracks
+} to “{ $name }”{ $missing ->
+    [0] { "" }
+   *[other] , { $missing } not found
+}{ $streams ->
+    [0] { "" }
+   *[other] , { $streams } skipped
+}
+toast-import-failed = Could not import { $file }: { $reason }
+toast-import-unavailable = Could not import playlists: { $reason }

@@ -656,7 +656,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "cadence"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "dirs 6.0.0",
@@ -669,6 +669,7 @@ dependencies = [
  "lofty",
  "open",
  "rand 0.9.5",
+ "roxmltree 0.21.3",
  "rust-embed",
  "serde",
  "serde_json",
