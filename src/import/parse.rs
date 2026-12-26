@@ -74,7 +74,8 @@ pub fn parse(file: &Path, bytes: &[u8]) -> Option<Parsed> {
     (parsed.entries.len() <= MAX_ENTRIES).then_some(parsed)
 }
 
-fn decode_utf16(bytes: &[u8]) -> Option<String> {
+/// Text that starts with the mark of UTF-16.
+pub fn decode_utf16(bytes: &[u8]) -> Option<String> {
     let (rest, unit): (_, fn([u8; 2]) -> u16) = match bytes {
         [0xFF, 0xFE, rest @ ..] => (rest, u16::from_le_bytes),
         [0xFE, 0xFF, rest @ ..] => (rest, u16::from_be_bytes),
@@ -90,7 +91,7 @@ fn decode_utf16(bytes: &[u8]) -> Option<String> {
 }
 
 /// UTF-8, or else the code page of old players for Windows, which contains Latin-1.
-fn text(bytes: &[u8]) -> String {
+pub fn text(bytes: &[u8]) -> String {
     match std::str::from_utf8(bytes) {
         Ok(text) => text.to_owned(),
         Err(_) => bytes.iter().map(|&byte| windows_1252(byte)).collect(),

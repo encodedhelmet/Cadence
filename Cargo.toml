@@ -22,10 +22,12 @@ rand = "0.9"
 roxmltree = "0.21"
 rust-embed = "8"
 serde = { version = "1", features = ["derive"] }
+serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ureq = "3"
 walkdir = "2"
 
 [dependencies.libcosmic]
