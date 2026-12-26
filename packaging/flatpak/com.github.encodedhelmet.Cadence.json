@@ -1,0 +1,57 @@
+{
+  "id": "com.github.encodedhelmet.Cadence",
+  "runtime": "org.freedesktop.Platform",
+  "runtime-version": "26.08",
+  "sdk": "org.freedesktop.Sdk",
+  "base": "com.system76.Cosmic.BaseApp",
+  "base-version": "stable",
+  "sdk-extensions": [
+    "org.freedesktop.Sdk.Extension.rust-stable"
+  ],
+  "command": "cadence",
+  "finish-args": [
+    "--share=ipc",
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--socket=pulseaudio",
+    "--device=dri",
+    "--filesystem=xdg-music:ro",
+    "--filesystem=xdg-config/cosmic:ro",
+    "--filesystem=xdg-config/cosmic/com.github.encodedhelmet.Cadence:create",
+    "--talk-name=com.system76.CosmicSettingsDaemon"
+  ],
+  "build-options": {
+    "append-path": "/usr/lib/sdk/rust-stable/bin",
+    "env": {
+      "CARGO_HOME": "/run/build/cadence/cargo",
+      "CARGO_NET_OFFLINE": "true"
+    }
+  },
+  "modules": [
+    {
+      "name": "cadence",
+      "buildsystem": "simple",
+      "build-commands": [
+        "cargo build --release --offline --locked",
+        "install -Dm0755 target/release/cadence /app/bin/cadence",
+        "install -Dm0644 target/xdgen/app.desktop /app/share/applications/${FLATPAK_ID}.desktop",
+        "install -Dm0644 target/xdgen/app.metainfo.xml /app/share/metainfo/${FLATPAK_ID}.metainfo.xml",
+        "install -Dm0644 resources/icons/hicolor/scalable/apps/icon.svg /app/share/icons/hicolor/scalable/apps/${FLATPAK_ID}.svg"
+      ],
+      "sources": [
+        {
+          "type": "dir",
+          "path": "../..",
+          "skip": [
+            ".flatpak-builder",
+            ".git",
+            "build-dir",
+            "repo",
+            "target"
+          ]
+        },
+        "cargo-sources.json"
+      ]
+    }
+  ]
+}

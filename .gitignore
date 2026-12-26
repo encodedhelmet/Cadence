@@ -9,3 +9,5 @@
 /repo/
 *.flatpak
 *.rpm
+*.nar.zst
+/packaging/flatpak/cargo-sources.json

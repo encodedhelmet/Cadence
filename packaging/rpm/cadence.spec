@@ -1,0 +1,72 @@
+%global appid com.github.encodedhelmet.Cadence
+
+Name:           cadence
+Version:        0.1.0
+Release:        1%{?dist}
+Summary:        Music player for the COSMIC desktop
+
+# Cadence itself is GPL-3.0-only. The crates built into it are under permissive licenses and MPL-2.0.
+License:        GPL-3.0-only
+URL:            https://github.com/encodedhelmet/Cadence
+Source0:        %{name}-%{version}.tar.gz
+# Made by packaging/rpm/build.sh
+Source1:        %{name}-%{version}-vendor.tar.gz
+
+ExclusiveArch:  x86_64 aarch64
+
+BuildRequires:  cargo >= 1.93
+BuildRequires:  rust >= 1.93
+BuildRequires:  gcc
+BuildRequires:  just
+BuildRequires:  desktop-file-utils
+BuildRequires:  libappstream-glib
+BuildRequires:  pkgconfig(gstreamer-1.0)
+BuildRequires:  pkgconfig(gstreamer-pbutils-1.0)
+BuildRequires:  pkgconfig(xkbcommon)
+BuildRequires:  pkgconfig(wayland-client)
+
+# Loaded at run time, so not found by the dependency generator
+Requires:       cosmic-icon-theme
+Requires:       gstreamer1-plugins-base%{?_isa}
+Requires:       gstreamer1-plugins-good%{?_isa}
+Requires:       hicolor-icon-theme
+Requires:       libwayland-client%{?_isa}
+Requires:       libwayland-egl%{?_isa}
+Requires:       libxkbcommon%{?_isa}
+Requires:       mesa-libEGL%{?_isa}
+# AAC, ALAC, WMA, APE and other formats
+Recommends:     gstreamer1-plugin-libav%{?_isa}
+Recommends:     gstreamer1-plugins-bad-free%{?_isa}
+Recommends:     mesa-vulkan-drivers%{?_isa}
+
+%description
+Cadence plays the music in your music folder, shows the metadata of each
+track, and keeps playlists. It follows the theme of the COSMIC desktop.
+
+%prep
+%autosetup -a 1
+
+%build
+export RUSTFLAGS='%{build_rustflags}'
+cargo build --release --frozen --offline
+
+%install
+just rootdir=%{buildroot} prefix=%{_prefix} install
+
+%check
+export RUSTFLAGS='%{build_rustflags}'
+cargo test --release --frozen --offline
+desktop-file-validate %{buildroot}%{_datadir}/applications/%{appid}.desktop
+appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{appid}.metainfo.xml
+
+%files
+%license LICENSE
+%doc README.md
+%{_bindir}/%{name}
+%{_datadir}/applications/%{appid}.desktop
+%{_datadir}/icons/hicolor/scalable/apps/%{appid}.svg
+%{_metainfodir}/%{appid}.metainfo.xml
+
+%changelog
+* Fri Dec 25 2026 encodedhelmet - 0.1.0-1
+- First package
