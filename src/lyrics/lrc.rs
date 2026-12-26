@@ -5,7 +5,7 @@
 //! The content comes from anywhere, so nothing here may panic or take more than a little memory.
 
 use super::Line;
-use super::lines::{Draft, finish};
+use super::lines::{Draft, after_marker, background, finish};
 use std::time::Duration;
 
 /// Bytes of text to take, as a line with many times is repeated.
@@ -76,13 +76,17 @@ fn parse_line(line: &str, shift: impl Fn(u64) -> u64) -> impl Iterator<Item = Dr
         rest = after.trim_start();
     }
 
-    let mut pieces = split(rest);
+    let mut pieces = split(background(rest).unwrap_or(rest));
     let (_, first) = pieces.next().unwrap_or_default();
     let mut pieces = pieces.peekable();
     let mut draft = if pieces.peek().is_some() {
         let mut draft = Draft::default();
-        // A first word without a time starts with the line.
-        draft.push(starts.first().copied(), None, first);
+        // `v1: <00:01>Hello`
+        draft.marked = after_marker(first).is_some_and(str::is_empty);
+        if !draft.marked {
+            // A first word without a time starts with the line.
+            draft.push(starts.first().copied(), None, first);
+        }
         for (time, text) in pieces {
             draft.push(time.map(&shift), None, text);
         }
@@ -245,6 +249,74 @@ mod tests {
         assert_eq!(
             show_words(&square[0]),
             ["1000-2000 Hello", "2000-3000 world"]
+        );
+    }
+
+    #[test]
+    fn hides_markers_of_singers() {
+        let text = "[00:01.00]v1: <00:01.20>Red <00:01.50>kite<00:02.00>\n\
+            [bg: <00:01.60>(so <00:01.80>high)<00:02.50>]\n\
+            [00:03]v2:<00:03>Blue <00:04>boat\n[00:05]v1000: Both\n[00:06]v1:\n\
+            [00:07][00:20]v1: <00:20>Green <00:21>hill";
+        let parsed = parse(text, Some(Duration::from_secs(30)));
+        assert_eq!(
+            show(&parsed),
+            [
+                "1000-2000 Red kite",
+                "1600-2500 (so high)",
+                "3000-5000 Blue boat",
+                "5000-6000 Both",
+                "6000-7000 ",
+                "7000-20000 Green hill",
+                "20000-30000 Green hill",
+            ]
+        );
+        assert_eq!(show_words(&parsed[0]), ["1200-1500 Red", "1500-2000 kite"]);
+        assert_eq!(show_words(&parsed[1]), ["1600-1800 (so", "1800-2500 high)"]);
+        assert_eq!(show_words(&parsed[2]), ["3000-4000 Blue", "4000-5000 boat"]);
+        assert!(parsed[5].words.is_empty());
+        assert_eq!(
+            show_words(&parsed[6]),
+            ["20000-21000 Green", "21000-30000 hill"]
+        );
+        // A marker that has a time like a word.
+        let parsed = parse("[00:01]<00:01>v1: <00:02>Red <00:03>kite", None);
+        assert_eq!(show_words(&parsed[0]), ["2000-3000 Red", "3000-11000 kite"]);
+        // Without times for words, or without any.
+        assert_eq!(
+            lines("Title\n[00:01]v1:Red kite\n[00:02]\n[00:03]v2: Blue boat"),
+            ["1000-2000 Red kite", "2000-3000 ", "3000-100000 Blue boat"]
+        );
+        assert_eq!(
+            lines("v1: Red kite\n\nv2: Blue boat\n[bg: so high]"),
+            ["Red kite", "", "Blue boat", "so high"]
+        );
+        assert!(lines("[00:01]v1:\n[00:02]v1: ").is_empty());
+    }
+
+    #[test]
+    fn keeps_text_that_looks_like_a_marker() {
+        for text in [
+            "V1: the rocket",
+            "V1: the rocket\nV2: the other",
+            "v1: the rocket\nflew\naway",
+            "v: a",
+            "v12345: a",
+            "v1 : a",
+            "vol1: a",
+            "Say v1: a",
+            "[bg: a",
+        ] {
+            assert_eq!(lines(text).join("\n"), text);
+        }
+        assert_eq!(
+            lines("[00:01]v1: the rocket\n[00:02]flew\n[00:03]away")[0],
+            "1000-2000 v1: the rocket"
+        );
+        // Only the first one is a marker.
+        assert_eq!(
+            lines("[00:01]v1: <00:01>v2: <00:02>the <00:03>rocket"),
+            ["1000-100000 v2: the rocket"]
         );
     }
 
