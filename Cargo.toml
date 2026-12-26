@@ -12,6 +12,7 @@ anyhow = "1"
 dirs = "6"
 futures = "0.3"
 gstreamer = "0.25"
+gstreamer-pbutils = "0.25"
 i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
 i18n-embed-fl = "0.10"
 lofty = "0.22"
