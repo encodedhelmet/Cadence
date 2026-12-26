@@ -36,11 +36,6 @@ pub fn read(path: &Path) -> Track {
     track
 }
 
-/// The cover of a track: embedded, or else an image next to it.
-pub fn art(path: &Path) -> Option<Vec<u8>> {
-    embedded_art(path).or_else(|| folder_art(path.parent()?))
-}
-
 fn parse(path: &Path, art: bool) -> anyhow::Result<TaggedFile> {
     // A malformed file must not take the scan down, even if it trips the parser.
     catch_unwind(AssertUnwindSafe(|| {
@@ -216,8 +211,11 @@ fn apply_discoverer(track: &mut Track) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn embedded_art(path: &Path) -> Option<Vec<u8>> {
-    let file = parse(path, true).ok()?;
+/// The pictures in a file, the best cover first.
+pub fn embedded_art(path: &Path) -> Vec<Vec<u8>> {
+    let Ok(file) = parse(path, true) else {
+        return Vec::new();
+    };
     let mut pictures: Vec<_> = file
         .tags()
         .iter()
@@ -225,14 +223,19 @@ fn embedded_art(path: &Path) -> Option<Vec<u8>> {
         .filter(|picture| !picture.data().is_empty())
         .collect();
     pictures.sort_by_key(|picture| picture.pic_type() != PictureType::CoverFront);
-    pictures.first().map(|picture| picture.data().to_vec())
+    pictures
+        .into_iter()
+        .map(|picture| picture.data().to_vec())
+        .collect()
 }
 
-fn folder_art(dir: &Path) -> Option<Vec<u8>> {
+/// The cover images in a directory, the best first. Each is only read when it is reached.
+pub fn folder_art(dir: &Path) -> impl Iterator<Item = Vec<u8>> + use<> {
     const STEMS: [&str; 3] = ["cover", "folder", "front"];
-    const EXTENSIONS: [&str; 3] = ["jpg", "jpeg", "png"];
+    const EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
     let mut candidates: Vec<(usize, usize, PathBuf)> = fs::read_dir(dir)
-        .ok()?
+        .into_iter()
+        .flatten()
         .filter_map(|entry| {
             let path = entry.ok()?.path();
             let stem = path.file_stem()?.to_str()?.to_lowercase();
@@ -245,7 +248,7 @@ fn folder_art(dir: &Path) -> Option<Vec<u8>> {
         })
         .collect();
     candidates.sort();
-    candidates.into_iter().find_map(|(_, _, path)| {
+    candidates.into_iter().filter_map(|(_, _, path)| {
         let metadata = fs::metadata(&path).ok()?;
         if !metadata.is_file() || metadata.len() > MAX_ART_SIZE {
             return None;
@@ -276,13 +279,12 @@ mod tests {
     #[test]
     fn folder_art_prefers_cover_and_ignores_case() {
         let dir = tempfile::tempdir().unwrap();
-        let track = dir.path().join("song.wav");
-        fs::write(&track, "not audio").unwrap();
-        assert_eq!(art(&track), None);
+        let art = || folder_art(dir.path()).next();
+        assert_eq!(art(), None);
         fs::write(dir.path().join("front.png"), "front").unwrap();
         fs::write(dir.path().join("other.jpg"), "other").unwrap();
-        assert_eq!(art(&track).as_deref(), Some(&b"front"[..]));
+        assert_eq!(art().as_deref(), Some(&b"front"[..]));
         fs::write(dir.path().join("Cover.JPG"), "cover").unwrap();
-        assert_eq!(art(&track).as_deref(), Some(&b"cover"[..]));
+        assert_eq!(art().as_deref(), Some(&b"cover"[..]));
     }
 }

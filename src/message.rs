@@ -3,11 +3,13 @@
 //! The contract between the interface, which emits these, and `app.rs`, which handles them.
 
 use crate::config::Config;
+use crate::covers::Loaded;
 use crate::export::{self, Exported};
 use crate::import;
 use crate::model::{ContextPage, Page, PlaylistId, SortKey, Track, TrackId};
 use crate::player::PlayerEvent;
-use cosmic::widget::ToastId;
+use cosmic::widget::{ToastId, image};
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -45,6 +47,8 @@ pub enum Message {
     /// Sort by this key, or flip the direction when it is already the key.
     Sort(SortKey),
     Rescan,
+    /// These rows, or albums, are in view.
+    Scrolled(Range<usize>),
 
     // Playlists
     NewPlaylistDialog(Vec<TrackId>),
@@ -70,10 +74,15 @@ pub enum Message {
     ToggleContext(ContextPage),
     LaunchUrl(String),
     CloseToast(ToastId),
+    /// The window's scale factor.
+    Rescaled(f32),
 
     // Engine
     LibraryLoaded(Result<Vec<Arc<Track>>, String>),
-    ArtLoaded(TrackId, Option<Vec<u8>>),
+    /// The cover of the current track.
+    ArtLoaded(TrackId, Option<image::Handle>),
+    /// Covers for the lists.
+    CoversLoaded(Loaded),
     Player(PlayerEvent),
     /// Periodic position report.
     Tick(Duration),

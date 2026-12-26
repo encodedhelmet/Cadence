@@ -22,6 +22,9 @@ use cosmic::iced::core::text::{Ellipsize, EllipsizeHeightLimit, Wrapping};
 use cosmic::widget::{self, ContextDrawer, Text};
 use cosmic::{Element, Renderer, Theme, theme};
 
+/// The size of the largest cover of the current track.
+pub const LARGEST_COVER: f32 = details::COVER_SIZE;
+
 /// The main content area.
 pub fn content(state: &State) -> Element<'_, Message> {
     match state.page {

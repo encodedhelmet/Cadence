@@ -317,17 +317,18 @@ fn album_groups(tracks: &[Arc<Track>]) -> Vec<Option<AlbumKey>> {
 }
 
 fn albums(items: &[Item]) -> Vec<AlbumEntry> {
-    let mut found: HashMap<&AlbumKey, (Option<u32>, usize)> = HashMap::new();
+    let mut found: HashMap<&AlbumKey, (&TrackId, Option<u32>, usize)> = HashMap::new();
     for item in items {
         if let Some(group) = &item.group {
-            let (year, count) = found.entry(group).or_default();
+            let (_, year, count) = found.entry(group).or_insert((&item.track.id, None, 0));
             *year = [*year, item.track.year].into_iter().flatten().min();
             *count += 1;
         }
     }
     let mut entries: Vec<AlbumEntry> = found
         .into_iter()
-        .map(|((album, artist), (year, track_count))| AlbumEntry {
+        .map(|((album, artist), (first, year, track_count))| AlbumEntry {
+            first: first.clone(),
             album: album.clone(),
             artist: artist.clone(),
             year,

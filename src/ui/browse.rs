@@ -18,8 +18,10 @@ pub fn albums(state: &State) -> Element<'_, Message> {
         fl!("albums"),
         fl!("album-count", count = state.albums.len()),
         format!("albums {}", state.search),
-        state.albums.len(),
-        |index| album(&state.albums[index]),
+        VirtualList::new(state.albums.len(), row_height(), |index| {
+            album(state, &state.albums[index])
+        })
+        .on_scroll(Message::Scrolled),
     )
 }
 
@@ -31,8 +33,9 @@ pub fn artists(state: &State) -> Element<'_, Message> {
         fl!("artists"),
         fl!("artist-count", count = state.artists.len()),
         format!("artists {}", state.search),
-        state.artists.len(),
-        |index| artist(&state.artists[index]),
+        VirtualList::new(state.artists.len(), row_height(), |index| {
+            artist(&state.artists[index])
+        }),
     )
 }
 
@@ -40,12 +43,10 @@ fn page<'a>(
     title: String,
     summary: String,
     id: String,
-    len: usize,
-    build: impl Fn(usize) -> Element<'a, Message> + 'a,
+    list: VirtualList<'a, Message>,
 ) -> Element<'a, Message> {
     let spacing = theme::spacing();
-    let list =
-        widget::container(VirtualList::new(len, row_height(), build)).padding(scroll_gutter());
+    let list = widget::container(list).padding(scroll_gutter());
     widget::column::with_capacity(2)
         .push(
             widget::column::with_capacity(2)
@@ -67,14 +68,18 @@ fn row_height() -> f32 {
     artwork::ROW_SIZE + 2.0 * f32::from(theme::spacing().space_xxs)
 }
 
-fn album(entry: &AlbumEntry) -> Element<'_, Message> {
+fn album<'a>(state: &'a State, entry: &'a AlbumEntry) -> Element<'a, Message> {
     let title = if entry.album.is_empty() {
         fl!("unknown-album")
     } else {
         entry.album.clone()
     };
     row(
-        icons::ALBUM,
+        artwork::cover(
+            state.covers.get(&entry.first),
+            icons::ALBUM,
+            artwork::ROW_SIZE,
+        ),
         title,
         format::join([
             entry.artist.clone().unwrap_or_default(),
@@ -92,7 +97,7 @@ fn artist(entry: &ArtistEntry) -> Element<'_, Message> {
         entry.artist.clone()
     };
     row(
-        icons::ARTIST,
+        artwork::fallback(icons::ARTIST, artwork::ROW_SIZE),
         title,
         format::join([
             fl!("album-count", count = entry.album_count),
@@ -103,7 +108,7 @@ fn artist(entry: &ArtistEntry) -> Element<'_, Message> {
 }
 
 fn row<'a>(
-    icon: &'static str,
+    cover: Element<'a, Message>,
     title: String,
     subtitle: String,
     page: Page,
@@ -114,7 +119,7 @@ fn row<'a>(
         .push(ellipsized(widget::text::caption(subtitle)))
         .width(Length::Fill);
     let content = widget::row::with_capacity(3)
-        .push(artwork::fallback(icon, artwork::ROW_SIZE))
+        .push(cover)
         .push(text)
         .push(widget::icon::from_name("go-next-symbolic").size(16))
         .spacing(spacing.space_xs)
