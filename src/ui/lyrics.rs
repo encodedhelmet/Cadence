@@ -2,29 +2,36 @@
 
 //! The lyrics of the current track, shown in place of the page.
 
-use super::follow::Follow;
-use super::lyric_timing::{current_line, current_word, is_right_to_left};
+use super::follow::{self, Follow};
+use super::lyric_row::{Content, LyricRow, Shade};
+use super::lyric_timing::{
+    Current, Moment, Row, current_rows, is_blank, is_right_to_left, pieces, rows,
+};
 use super::{format, icon_button, icons, page_padding, placeholder, row_class, scroll_gutter};
 use crate::fl;
 use crate::lyrics::{Line, Lyrics, Source};
 use crate::message::Message;
 use crate::model::{ContextPage, LyricsStatus, PlayStatus, State};
-use cosmic::iced::core::text::Span;
-use cosmic::iced::widget::{rich_text, stack, svg};
-use cosmic::iced::{Alignment, Border, Color, Length};
-use cosmic::{Element, font, theme, widget};
+use cosmic::iced::core::text::{LineHeight, Wrapping};
+use cosmic::iced::widget::{Scrollable, stack};
+use cosmic::iced::{Alignment, Length, Padding, Size};
+use cosmic::{Element, Renderer, Theme, theme, widget};
+use std::borrow::Cow;
 use std::ops::Range;
-use std::rc::Rc;
 use std::time::Duration;
 
 /// The text is no wider than this, to be easy to read.
-const MAX_WIDTH: f32 = 720.0;
-/// From this width the text is large.
-const WIDE: f32 = 560.0;
+const MAX_WIDTH: f32 = 760.0;
+/// From this width timed text is largest, and below the other it is smallest.
+const WIDE: f32 = 800.0;
+const NARROW: f32 = 520.0;
 /// Below this height the heading has no second line.
 const SHORT: f32 = 280.0;
-/// Many lyrics mark the end of a line with an empty one. Longer ones are announced as breaks.
-const BREAK: Duration = Duration::from_secs(4);
+const PLAIN_SIZE: f32 = 18.0;
+/// How visible words of the current line are before they are sung.
+const COMING: f32 = 0.5;
+/// They fill up during a break.
+const DOTS: usize = 3;
 
 pub fn view(state: &State) -> Element<'_, Message> {
     widget::responsive(|size| {
@@ -34,7 +41,10 @@ pub fn view(state: &State) -> Element<'_, Message> {
             _ => None,
         };
         let body = match lyrics {
-            Some(lyrics) => text(state, lyrics, size.width),
+            Some(lyrics) if is_timed(lyrics) => {
+                widget::responsive(|size| timed(state, lyrics, size)).into()
+            }
+            Some(lyrics) => plain(state, lyrics),
             None if short => widget::scrollable(placeholder(state, short)).into(),
             None => placeholder(state, short),
         };
@@ -137,163 +147,195 @@ fn heading(state: &State, short: bool) -> Element<'_, Message> {
         .into()
 }
 
-fn text<'a>(state: &'a State, lyrics: &'a Lyrics, width: f32) -> Element<'a, Message> {
-    let spacing = theme::spacing();
-    let timed = is_timed(lyrics);
-    let playback = &state.playback;
-    let stopped = playback.status == PlayStatus::Stopped;
-    let current = if stopped {
-        None
-    } else {
-        current_line(&lyrics.lines, playback.position)
-    };
-    let size = if width >= WIDE { 24.0 } else { 20.0 };
-    // Named, as only the current one is looked for but all have to be of one kind.
-    let id = |index: usize| widget::Id::new(format!("lyrics-line {index}"));
-
-    let lines = lyrics.lines.iter().enumerate().map(|(index, line)| {
-        let look = if !timed {
-            Look::Plain
-        } else if current == Some(index) {
-            Look::Current(current_word(line, playback.position))
-        } else {
-            Look::Other
-        };
-        let padding = [spacing.space_xxs, spacing.space_xs];
-        let content: Element<_> = match &line.time {
-            Some(time) if is_blank(line) => {
-                let length = time.end.saturating_sub(time.start);
-                if length >= BREAK {
-                    widget::container(instrumental(look, size))
-                        .padding(padding)
-                        .into()
-                } else {
-                    widget::space::vertical().height(0).into()
-                }
-            }
-            // Between verses.
-            None if is_blank(line) => widget::space::vertical().height(size).into(),
-            Some(time) if !stopped => widget::button::custom(words(line, look, size))
-                .class(row_class())
-                .padding(padding)
-                .width(Length::Fill)
-                .on_press(Message::SeekTo(time.start))
-                .into(),
-            _ => widget::container(words(line, look, size))
-                .padding(padding)
-                .into(),
-        };
-        widget::container(content).id(id(index)).into()
+/// Lyrics without times, as text to read and scroll.
+fn plain<'a>(state: &State, lyrics: &'a Lyrics) -> Element<'a, Message> {
+    let lines = lyrics.lines.iter().map(|line| {
+        if is_blank(line) {
+            return widget::space::vertical().height(PLAIN_SIZE).into();
+        }
+        widget::text(line.text.as_str())
+            .size(PLAIN_SIZE)
+            .line_height(LineHeight::Relative(1.6))
+            .wrapping(Wrapping::WordOrGlyph)
+            .align_x(if is_right_to_left(&line.text) {
+                Alignment::End
+            } else {
+                Alignment::Start
+            })
+            .width(Length::Fill)
+            .into()
     });
-    let lines = widget::column::with_children(lines).max_width(MAX_WIDTH);
+    let spacing = theme::spacing();
+    let lines = widget::column::with_children(lines)
+        .padding([0, spacing.space_xs, spacing.space_l, spacing.space_xs])
+        .max_width(MAX_WIDTH);
+    scrollable(state, lines.into()).into()
+}
+
+/// A new one for each track, so that each starts at the top.
+fn scrollable<'a>(
+    state: &State,
+    lines: Element<'a, Message>,
+) -> Scrollable<'a, Message, Theme, Renderer> {
     let lines = widget::container(lines)
         .center_x(Length::Fill)
         .padding(scroll_gutter());
-    let scrollable = widget::scrollable(lines)
-        // A new id for each track, so that each starts at the top.
-        .id(widget::Id::new(format!("lyrics {:?}", state.lyrics.track)))
-        .height(Length::Fill);
-    if !timed {
-        return scrollable.into();
-    }
+    widget::scrollable(lines)
+        .id(list_id(state))
+        .height(Length::Fill)
+}
 
+fn list_id(state: &State) -> widget::Id {
+    widget::Id::new(format!("lyrics {:?}", state.lyrics.track))
+}
+
+/// Lyrics that follow the music.
+fn timed<'a>(state: &'a State, lyrics: &'a Lyrics, view: Size) -> Element<'a, Message> {
+    let spacing = theme::spacing();
+    let playback = &state.playback;
     let following = state.lyrics.following;
+    let stopped = playback.status == PlayStatus::Stopped;
+    let duration = playback.duration;
+    let rows = rows(&lyrics.lines, duration);
+    let current = if stopped {
+        None
+    } else {
+        current_rows(&rows, playback.position)
+    };
+    let size = if view.width >= WIDE {
+        32.0
+    } else if view.width >= NARROW {
+        28.0
+    } else {
+        24.0
+    };
+    let contrast = theme::active().cosmic().is_high_contrast;
+    // Named, as only the current one is looked for but all have to be of one kind.
+    let id = |index: usize| widget::Id::new(format!("lyrics-row {index}"));
+    let span = current.as_ref().map_or(0..1, Current::span);
+    let target = id(span.start)..=id(span.end - 1);
+
+    let padding = [spacing.space_xxs, spacing.space_xs];
+    let elements = rows.into_iter().enumerate().map(|(index, row)| {
+        let sung = current.as_ref().is_some_and(|c| c.rows.contains(&index));
+        let opacity = opacity(index, (current.is_some() && following).then_some(&span));
+        let start = row.start().filter(|_| !stopped);
+        let (content, shades, name) = match row {
+            Row::Space => return widget::space::vertical().height(size).into(),
+            Row::Line(line) if sung => {
+                let pieces = pieces(line, playback.position);
+                let shades = pieces.iter().map(|(_, moment)| word_shade(*moment, line));
+                let shades = shades.collect();
+                let pieces = pieces.into_iter().map(|(text, _)| text).collect();
+                (Content::Text(pieces), shades, line.text.as_str().into())
+            }
+            Row::Line(line) => {
+                let pieces = pieces(line, playback.position);
+                let pieces: Vec<_> = pieces.into_iter().map(|(text, _)| text).collect();
+                let shades = vec![shade(opacity, false); pieces.len()];
+                (Content::Text(pieces), shades, line.text.as_str().into())
+            }
+            Row::Break(time) => {
+                let shades = (0..DOTS)
+                    .map(|dot| {
+                        if sung {
+                            let part = dot_part(dot, &time, playback.position);
+                            Shade {
+                                // With a high contrast, only the color can tell.
+                                accent: if contrast { part } else { 0.0 },
+                                ..shade(COMING + (1.0 - COMING) * part, false)
+                            }
+                        } else {
+                            shade(opacity, false)
+                        }
+                    })
+                    .collect();
+                (Content::Dots, shades, Cow::Owned(fl!("lyrics-break")))
+            }
+        };
+        let empty = widget::space::vertical().height(Length::Fill);
+        let button = widget::button::custom(empty)
+            .name(name)
+            .class(row_class())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .on_press_maybe(start.map(Message::SeekTo));
+        LyricRow::new(id(index), content, shades, size, button)
+            .large(sung)
+            .padding(padding)
+            .into()
+    });
+    // With room for the first and the last one to rest where all others do.
+    let lines = widget::column::with_children(elements)
+        .padding(
+            Padding::ZERO
+                .top(view.height * follow::REST)
+                .bottom(view.height * (1.0 - follow::REST)),
+        )
+        .max_width(MAX_WIDTH);
+    let lines = scrollable(state, lines.into()).class(theme::iced::Scrollable::Minimal);
+    let lines = Follow::new(
+        lines,
+        list_id(state),
+        target,
+        following,
+        Message::LyricsScrolled,
+    )
+    .resume((playback.status == PlayStatus::Playing).then_some(Message::FollowLyrics));
+
     let follow = (!following).then(|| {
         widget::container(
             widget::button::suggested(fl!("lyrics-follow")).on_press(Message::FollowLyrics),
         )
-        .padding(spacing.space_xs)
+        .padding(spacing.space_s)
         .align_x(Alignment::Center)
         .align_y(Alignment::End)
         .width(Length::Fill)
         .height(Length::Fill)
     });
-    let target = current.map(id);
-    let lines = Follow::new(scrollable, target, following, Message::LyricsScrolled);
     stack![lines].extend(follow.map(Element::from)).into()
 }
 
-/// How a line stands out.
-enum Look {
-    /// Not timed.
-    Plain,
-    /// Timed, but not being sung.
-    Other,
-    /// Being sung, with this word marked.
-    Current(Option<Range<usize>>),
-}
-
-impl Look {
-    fn color(&self) -> Color {
-        let theme = theme::active();
-        let theme = theme.cosmic();
-        let color = Color::from(theme.on_bg_color());
-        match self {
-            Self::Other if !theme.is_high_contrast => color.scale_alpha(0.6),
-            _ => color,
-        }
+/// How visible a row is that is not being sung, going by those in view while following them.
+fn opacity(index: usize, current: Option<&Range<usize>>) -> f32 {
+    let Some(current) = current else {
+        // To read all of them equally well.
+        return 0.7;
+    };
+    // What comes next matters more than what has been.
+    match (index + 1).checked_sub(current.end) {
+        Some(1) => 0.62,
+        Some(2) => 0.54,
+        _ => 0.46,
     }
 }
 
-fn words(line: &Line, look: Look, size: f32) -> Element<'_, Message> {
-    let color = look.color();
-    let span = |text| Span::<(), _>::new(text).color(color);
-    let text = line.text.as_str();
-    let marked = match look {
-        Look::Current(word) => word.and_then(|word| {
-            Some((
-                text.get(..word.start)?,
-                text.get(word.clone())?,
-                text.get(word.end..)?,
-            ))
-        }),
-        _ => None,
-    };
-    let spans = match marked {
-        Some((before, word, after)) => {
-            let theme = theme::active();
-            let theme = theme.cosmic();
-            let word = if is_right_to_left(word) {
-                // The background would be drawn in the wrong place.
-                span(word).color(Color::from(theme.accent_text_color()))
-            } else {
-                span(word)
-                    .color(Color::from(theme.on_accent_color()))
-                    .background(Color::from(theme.accent_color()))
-                    .border(Border {
-                        radius: theme.corner_radii.radius_xs.into(),
-                        ..Border::default()
-                    })
-                    .padding([0, 3])
-            };
-            vec![span(before), word, span(after)]
-        }
-        None => vec![span(text)],
-    };
-    let spans: Vec<_> = spans.into_iter().filter(|s| !s.text.is_empty()).collect();
-    let align = if is_right_to_left(text) {
-        Alignment::End
-    } else {
-        Alignment::Start
-    };
-    widget::container(rich_text(spans).size(size).font(font::semibold()))
-        .width(Length::Fill)
-        .align_x(align)
-        .into()
+fn shade(opacity: f32, accent: bool) -> Shade {
+    let contrast = theme::active().cosmic().is_high_contrast;
+    Shade {
+        opacity: if contrast { 1.0 } else { opacity },
+        accent: if accent { 1.0 } else { 0.0 },
+    }
 }
 
-fn instrumental<'a>(look: Look, size: f32) -> Element<'a, Message> {
-    let color = look.color();
-    let icon = widget::icon::from_name(icons::TRACK).size(16).icon();
-    widget::row::with_capacity(2)
-        .push(icon.class(theme::Svg::Custom(Rc::new(move |_| svg::Style {
-            color: Some(color),
-        }))))
-        .push(widget::text::body(fl!("lyrics-break")).class(color))
-        .spacing(theme::spacing().space_xxs)
-        .align_y(Alignment::Center)
-        .height(Length::Fixed(size))
-        .into()
+/// For a word of a line that is being sung.
+fn word_shade(moment: Moment, line: &Line) -> Shade {
+    match moment {
+        Moment::Now => shade(1.0, true),
+        Moment::Coming => shade(COMING, false),
+        // With a high contrast, all is equally visible. So the color has to tell.
+        Moment::Past => shade(
+            1.0,
+            line.words.is_empty() && theme::active().cosmic().is_high_contrast,
+        ),
+    }
+}
+
+/// How much of the part of a break that a dot stands for is over.
+fn dot_part(dot: usize, time: &Range<Duration>, position: Duration) -> f32 {
+    let length = time.end.saturating_sub(time.start).as_secs_f32().max(0.001);
+    let part = position.saturating_sub(time.start).as_secs_f32() / length;
+    (part * DOTS as f32 - dot as f32).clamp(0.0, 1.0)
 }
 
 fn is_timed(lyrics: &Lyrics) -> bool {
@@ -305,6 +347,24 @@ fn is_wordless(lyrics: &Lyrics) -> bool {
     lyrics.lines.iter().all(is_blank)
 }
 
-fn is_blank(line: &Line) -> bool {
-    line.text.trim().is_empty()
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_are_less_visible_further_away() {
+        let at = |index| opacity(index, Some(&(3..5)));
+        assert!(at(5) > at(6) && at(6) > at(7) && at(7) == at(20));
+        assert_eq!([at(0), at(2)], [at(20); 2]);
+        assert!(opacity(20, None) > at(5));
+    }
+
+    #[test]
+    fn dots_fill_one_after_the_other() {
+        let time = Duration::from_secs(10)..Duration::from_secs(16);
+        let at = |at| [0, 1, 2].map(|dot| dot_part(dot, &time, Duration::from_secs(at)));
+        assert_eq!(at(9), [0.0; 3]);
+        assert_eq!(at(13), [1.0, 0.5, 0.0]);
+        assert_eq!(at(20), [1.0; 3]);
+    }
 }

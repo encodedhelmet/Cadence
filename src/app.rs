@@ -255,6 +255,7 @@ impl App {
             }
             Message::SeekCommit => {
                 if let Some(position) = self.seek_target.take() {
+                    self.state.lyrics.following = true;
                     self.seek(position);
                 }
             }
@@ -1649,8 +1650,10 @@ mod tests {
         for resume in [
             Message::FollowLyrics,
             Message::SeekTo(Duration::from_secs(1)),
+            Message::SeekCommit,
             Message::Next,
         ] {
+            f.send(Message::SeekPreview(1.0));
             f.send(Message::LyricsScrolled);
             assert!(!f.app.state.lyrics.following);
             f.send(resume);
