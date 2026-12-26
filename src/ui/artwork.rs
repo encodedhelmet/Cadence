@@ -8,9 +8,16 @@ use cosmic::widget::image;
 use cosmic::{Element, theme, widget};
 
 /// Size of the tile in a two-line list row: a body line and a caption line.
-pub const ROW_SIZE: f32 = 38.0;
+pub const ROW_SIZE: f32 = crate::covers::SIZE;
+/// Size of the tile in a list row of a single line.
+pub const SMALL_ROW_SIZE: f32 = 32.0;
 
-pub fn cover<'a>(art: Option<&image::Handle>, size: f32) -> Element<'a, Message> {
+/// The cover, or this symbolic icon if there is none.
+pub fn cover<'a>(
+    art: Option<&image::Handle>,
+    icon: &'static str,
+    size: f32,
+) -> Element<'a, Message> {
     match art {
         Some(handle) => widget::image(handle.clone())
             .width(size)
@@ -18,7 +25,7 @@ pub fn cover<'a>(art: Option<&image::Handle>, size: f32) -> Element<'a, Message>
             .content_fit(ContentFit::Cover)
             .border_radius(theme::active().cosmic().corner_radii.radius_s)
             .into(),
-        None => fallback(super::icons::TRACK, size),
+        None => fallback(icon, size),
     }
 }
 

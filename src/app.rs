@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::config::Config;
+use crate::covers::{self, Job};
 use crate::export::{self, Exported};
 use crate::import;
 use crate::library::{self, Index, Query};
@@ -12,13 +13,14 @@ use crate::model::{
 use crate::player::{Player, PlayerEvent, PlayerEventKind};
 use crate::playlists::{self, Store};
 use crate::queue::{Queue, Removed};
-use crate::{fl, metadata, ui};
+use crate::{fl, ui};
 use cosmic::app::{Core, CosmicFlags, Task};
 use cosmic::cosmic_config::{self, CosmicConfigEntry};
 use cosmic::iced::keyboard::{self, Key, key::Named};
-use cosmic::iced::{Event, Subscription, event};
-use cosmic::widget::{self, ContextDrawer, Toast, Toasts, about::About, icon, image, nav_bar};
+use cosmic::iced::{Event, Subscription, event, window};
+use cosmic::widget::{self, ContextDrawer, Toast, Toasts, about::About, icon, nav_bar};
 use cosmic::{Application, ApplicationExt, Element};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -62,6 +64,10 @@ pub struct App {
     failures: usize,
     /// Where the user is dragging the seek slider to.
     seek_target: Option<Duration>,
+
+    /// What the current page's list shows of its rows or albums.
+    in_view: Range<usize>,
+    scale: f32,
 
     store: Option<Store>,
     config_file: Option<cosmic_config::Config>,
@@ -168,7 +174,7 @@ impl Application for App {
         None
     }
 
-    fn on_close_requested(&self, _id: cosmic::iced::window::Id) -> Option<Message> {
+    fn on_close_requested(&self, _id: window::Id) -> Option<Message> {
         if self.config_unsaved {
             self.write_config();
         }
@@ -180,6 +186,7 @@ impl Application for App {
             self.core
                 .watch_config::<Config>(APP_ID)
                 .map(|update| Message::ConfigChanged(update.config)),
+            event::listen_with(rescaled),
         ];
         if self.state.dialog.is_none() {
             subscriptions.push(event::listen_with(shortcut));
@@ -194,6 +201,15 @@ impl Application for App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.handle(message);
+        // Whatever happened may have changed which rows are in view.
+        Task::batch([task, self.load_covers()])
+    }
+}
+
+/// Messages
+impl App {
+    fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
             // Playback
             Message::PlayRow(index) => return self.play_row(index),
@@ -295,6 +311,8 @@ impl Application for App {
                 }
             }
 
+            Message::Scrolled(rows) => self.in_view = rows,
+
             // Playlists
             Message::NewPlaylistDialog(tracks) => {
                 self.state.dialog = Some(Dialog::NewPlaylist(String::new(), tracks));
@@ -366,15 +384,23 @@ impl Application for App {
                 }
             }
             Message::CloseToast(id) => self.toasts.remove(id),
+            Message::Rescaled(scale) => {
+                if scale != self.scale {
+                    self.scale = scale;
+                    self.state.covers.set_scale(scale);
+                    return self.load_art();
+                }
+            }
 
             // Engine
             Message::LibraryLoaded(result) => return self.library_loaded(result),
             Message::ArtLoaded(id, art) => {
                 let current = self.state.playback.current.as_ref();
                 if current.is_some_and(|track| track.id == id) {
-                    self.state.playback.art = art.map(image::Handle::from_bytes);
+                    self.state.playback.art = art;
                 }
             }
+            Message::CoversLoaded(loaded) => self.state.covers.finish(loaded),
             Message::Player(event) => return self.player_event(event),
             Message::Tick(position) => {
                 if !position.is_zero() {
@@ -438,6 +464,8 @@ impl App {
             finished: false,
             failures: 0,
             seek_target: None,
+            in_view: 0..0,
+            scale: 1.0,
             store,
             config_file,
             config,
@@ -468,11 +496,7 @@ impl App {
 }
 
 /// Keyboard shortcuts, for keys that no widget made use of.
-fn shortcut(
-    event: Event,
-    status: event::Status,
-    _window: cosmic::iced::window::Id,
-) -> Option<Message> {
+fn shortcut(event: Event, status: event::Status, _window: window::Id) -> Option<Message> {
     let Event::Keyboard(keyboard::Event::KeyPressed {
         key,
         modifiers,
@@ -490,6 +514,13 @@ fn shortcut(
         Key::Character(" ") if modifiers.is_empty() => Some(Message::PlayPause),
         Key::Named(Named::ArrowRight) if ctrl => Some(Message::Next),
         Key::Named(Named::ArrowLeft) if ctrl => Some(Message::Previous),
+        _ => None,
+    }
+}
+
+fn rescaled(event: Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+    match event {
+        Event::Window(window::Event::Rescaled(scale)) => Some(Message::Rescaled(scale)),
         _ => None,
     }
 }
@@ -641,21 +672,26 @@ impl App {
         let playback = &mut self.state.playback;
         playback.position = Duration::ZERO;
         playback.duration = track.as_ref().and_then(|track| track.duration);
-        playback.current = track.clone();
+        playback.current = track;
         self.queue_changed();
-        let art = match track {
-            // The old cover stays up until then, which avoids flicker within an album.
-            Some(track) => cosmic::task::future(async move {
-                let id = track.id.clone();
-                let art = tokio::task::spawn_blocking(move || metadata::art(&track.id)).await;
-                Message::ArtLoaded(id, art.ok().flatten())
-            }),
-            None => {
-                self.state.playback.art = None;
-                Task::none()
-            }
+        Task::batch([self.load_art(), self.update_title()])
+    }
+
+    /// Loads the cover of the current track.
+    fn load_art(&mut self) -> Task<Message> {
+        let Some(track) = &self.state.playback.current else {
+            self.state.playback.art = None;
+            return Task::none();
         };
-        Task::batch([art, self.update_title()])
+        // The old cover stays up until then, which avoids flicker within an album.
+        let id = track.id.clone();
+        let scale = self.scale;
+        cosmic::task::future(async move {
+            let track = id.clone();
+            let load = move || covers::load(track, ui::LARGEST_COVER, scale);
+            let art = tokio::task::spawn_blocking(load).await;
+            Message::ArtLoaded(id, art.ok().flatten())
+        })
     }
 
     /// Stops at the end of the queue.
@@ -815,14 +851,51 @@ impl App {
             Err(why) => self.state.scan = ScanStatus::Failed(why),
         }
         self.refresh();
+        self.state.covers.refresh();
+        let art = self.load_art();
         // The tags of the current track may have been edited.
         if let Some(current) = &self.state.playback.current
             && let Some(track) = self.state.library.get(&current.id)
         {
             self.state.playback.current = Some(track.clone());
-            return self.update_title();
+            return Task::batch([art, self.update_title()]);
         }
-        Task::none()
+        art
+    }
+
+    /// Starts to load the covers in view that are missing.
+    fn load_covers(&mut self) -> Task<Message> {
+        Task::batch(self.cover_jobs().into_iter().map(|job| {
+            cosmic::task::future(async move {
+                let nothing = job.nothing();
+                let loaded = tokio::task::spawn_blocking(move || job.run()).await;
+                Message::CoversLoaded(loaded.unwrap_or(nothing))
+            })
+        }))
+    }
+
+    fn cover_jobs(&mut self) -> Vec<Job> {
+        let state = &mut self.state;
+        // The list may have become shorter since it was drawn.
+        let in_view = |len: usize| {
+            let end = self.in_view.end.min(len);
+            self.in_view.start.min(end)..end
+        };
+        match state.page {
+            Page::Artists => Vec::new(),
+            Page::Albums => {
+                let albums = &state.albums[in_view(state.albums.len())];
+                let wanted = albums.iter().map(|a| (&a.first, Some(a.album.as_str())));
+                state.covers.request(wanted)
+            }
+            _ => {
+                let rows = &state.rows[in_view(state.rows.len())];
+                let wanted = rows.iter().filter(|row| row.available);
+                state
+                    .covers
+                    .request(wanted.map(|row| (&row.track.id, row.track.album.as_deref())))
+            }
+        }
     }
 
     /// Recomputes what the current page lists.
@@ -1318,6 +1391,41 @@ mod tests {
         }
     }
 
+    /// Pretends to carry out the jobs that are due, and returns how many there were.
+    fn covers_requested(f: &mut Fixture) -> usize {
+        let jobs = f.app.cover_jobs();
+        let count = jobs.len();
+        for job in jobs {
+            f.send(Message::CoversLoaded(job.nothing()));
+        }
+        count
+    }
+
+    #[test]
+    fn covers_load_for_the_rows_in_view() {
+        let mut f = Fixture::new("abcdef");
+        assert_eq!(covers_requested(&mut f), 0);
+        // Set directly, as `send` would start the jobs itself.
+        f.app.in_view = 1..2;
+        assert_eq!(covers_requested(&mut f), 1);
+        assert_eq!(covers_requested(&mut f), 0, "known to have none");
+        // More than the list has since a search.
+        f.app.in_view = 4..100;
+        f.app.state.rows.truncate(5);
+        assert_eq!(covers_requested(&mut f), 1);
+        f.app.state.rows.clear();
+        assert_eq!(covers_requested(&mut f), 0);
+        // Files may have changed after a scan.
+        f.app.in_view = 0..0;
+        f.send(Message::LibraryLoaded(library::scan(f.dir.path())));
+        f.app.in_view = 1..2;
+        assert_eq!(covers_requested(&mut f), 1);
+        // Missing files have none to look for.
+        f.app.state.rows[2].available = false;
+        f.app.in_view = 2..3;
+        assert_eq!(covers_requested(&mut f), 0);
+    }
+
     #[test]
     fn queue_page_follows_the_play_order() {
         let mut f = Fixture::new("abcdef");
@@ -1506,7 +1614,7 @@ mod tests {
                 text: None,
                 repeat: false,
             });
-            shortcut(event, status, cosmic::iced::window::Id::unique())
+            shortcut(event, status, window::Id::unique())
         };
         let space = || Key::Character(" ".into());
         let none = keyboard::Modifiers::empty();

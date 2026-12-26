@@ -2,6 +2,7 @@
 
 //! Plain data shared by the engine and the interface.
 
+use crate::covers::Covers;
 use crate::export;
 use cosmic::widget::image;
 use serde::{Deserialize, Serialize};
@@ -171,6 +172,8 @@ pub struct Row {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AlbumEntry {
+    /// The track whose cover stands for the album.
+    pub first: TrackId,
     pub album: String,
     pub artist: Option<String>,
     pub year: Option<u32>,
@@ -219,6 +222,7 @@ pub struct State {
     pub sort: SortKey,
     pub sort_descending: bool,
     pub playback: Playback,
+    pub covers: Covers,
     pub dialog: Option<Dialog>,
     pub context_page: ContextPage,
 }

@@ -2,7 +2,7 @@
 
 //! The track details in the context drawer.
 
-use super::{artwork, format};
+use super::{artwork, format, icons};
 use crate::fl;
 use crate::message::Message;
 use crate::model::{State, Track, TrackId};
@@ -10,7 +10,7 @@ use cosmic::iced::{Alignment, Length};
 use cosmic::{Element, theme, widget};
 use std::sync::Arc;
 
-const COVER_SIZE: f32 = 160.0;
+pub const COVER_SIZE: f32 = 160.0;
 
 /// Details of the given track, or of the one now playing.
 pub fn view<'a>(state: &'a State, id: Option<&TrackId>) -> Element<'a, Message> {
@@ -70,7 +70,8 @@ pub fn view<'a>(state: &'a State, id: Option<&TrackId>) -> Element<'a, Message> 
 
     widget::column::with_capacity(5)
         .push_maybe(cover.map(|art| {
-            widget::container(artwork::cover(Some(art), COVER_SIZE)).center_x(Length::Fill)
+            widget::container(artwork::cover(Some(art), icons::TRACK, COVER_SIZE))
+                .center_x(Length::Fill)
         }))
         .push_maybe(tags)
         .push_maybe(

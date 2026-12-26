@@ -4,7 +4,7 @@
 
 use super::virtual_list::VirtualList;
 use super::{
-    ellipsized, format, icon_button, icons, menus, page_padding, placeholder, row_class,
+    artwork, ellipsized, format, icon_button, icons, menus, page_padding, placeholder, row_class,
     scroll_gutter,
 };
 use crate::fl;
@@ -20,6 +20,8 @@ const BODY_LINE: f32 = 21.0;
 const CAPTION_LINE: f32 = 17.0;
 /// Column for the playing indicator or the track's number.
 const LEAD_WIDTH: f32 = 28.0;
+/// Least space above and below a cover.
+const COVER_MARGIN: f32 = 4.0;
 const LENGTH_WIDTH: f32 = 72.0;
 const LENGTH_WIDTH_STACKED: f32 = 52.0;
 const MENU_WIDTH: f32 = 32.0;
@@ -53,6 +55,14 @@ impl Columns {
             Self::Stacked
         }
     }
+
+    /// Width and height of the covers.
+    fn cover_size(self) -> f32 {
+        match self {
+            Self::Stacked => artwork::ROW_SIZE,
+            Self::All | Self::NoAlbum => artwork::SMALL_ROW_SIZE,
+        }
+    }
 }
 
 pub fn view(state: &State) -> Element<'_, Message> {
@@ -68,13 +78,15 @@ fn page(state: &State, size: Size) -> Element<'_, Message> {
     let body: Element<_> = if state.rows.is_empty() {
         placeholder::tracks(state)
     } else {
-        let row_height = match columns {
+        let text_height = match columns {
             Columns::Stacked => BODY_LINE + CAPTION_LINE,
             Columns::All | Columns::NoAlbum => BODY_LINE,
         } + 2.0 * f32::from(spacing.space_xxs);
+        let row_height = text_height.max(columns.cover_size() + 2.0 * COVER_MARGIN);
         let list = VirtualList::new(state.rows.len(), row_height, move |index| {
             row(state, index, columns, narrow)
-        });
+        })
+        .on_scroll(Message::Scrolled);
         widget::column::with_capacity(2)
             .push_maybe((columns != Columns::Stacked).then(|| column_headings(state, columns)))
             .push(
@@ -294,6 +306,7 @@ fn column_headings(state: &State, columns: Columns) -> Element<'_, Message> {
     let headings = cells(
         columns,
         Some(widget::space::horizontal().into()),
+        widget::space::horizontal().into(),
         heading(fl!("title"), SortKey::Title),
         || heading(fl!("artist"), SortKey::Artist),
         || heading(fl!("album"), SortKey::Album),
@@ -308,13 +321,15 @@ fn column_headings(state: &State, columns: Columns) -> Element<'_, Message> {
 fn cells<'a>(
     columns: Columns,
     lead: Option<Element<'a, Message>>,
+    cover: Element<'a, Message>,
     title: Element<'a, Message>,
     artist: impl FnOnce() -> Element<'a, Message>,
     album: impl FnOnce() -> Element<'a, Message>,
     length: Element<'a, Message>,
 ) -> widget::Row<'a, Message, Theme> {
-    widget::row::with_capacity(6)
+    widget::row::with_capacity(7)
         .push_maybe(lead.map(|lead| widget::container(lead).center_x(LEAD_WIDTH)))
+        .push(widget::container(cover).width(columns.cover_size()))
         .push(widget::container(title).width(Length::FillPortion(4)))
         .push_maybe(
             (columns != Columns::Stacked)
@@ -411,9 +426,15 @@ fn row(state: &State, index: usize, columns: Columns, narrow: bool) -> Element<'
     let length = body(track.duration.map(format::clock).unwrap_or_default());
 
     let menu = menus::row(state, entry);
+    let cover = artwork::cover(
+        state.covers.get(&track.id),
+        icons::TRACK,
+        columns.cover_size(),
+    );
     let content = cells(
         columns,
         lead,
+        cover,
         title,
         || body(artist()).into(),
         || body(album()).into(),

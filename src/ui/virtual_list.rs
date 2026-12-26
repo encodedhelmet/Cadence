@@ -20,6 +20,7 @@ pub struct VirtualList<'a, Message> {
     len: usize,
     row_height: f32,
     build: Box<dyn Fn(usize) -> Element<'a, Message> + 'a>,
+    on_scroll: Option<fn(Range<usize>) -> Message>,
     /// The built rows, for the range held in `State`.
     rows: Vec<Element<'a, Message>>,
 }
@@ -39,8 +40,15 @@ impl<'a, Message> VirtualList<'a, Message> {
             len,
             row_height,
             build: Box::new(build),
+            on_scroll: None,
             rows: Vec::new(),
         }
+    }
+
+    /// The message to send when other rows come into view, or close to it.
+    pub fn on_scroll(mut self, on_scroll: fn(Range<usize>) -> Message) -> Self {
+        self.on_scroll = Some(on_scroll);
+        self
     }
 
     /// The rows to build so that `viewport` is covered, given the top of the list.
@@ -132,6 +140,9 @@ impl<Message> Widget<Message, Theme, Renderer> for VirtualList<'_, Message> {
         if let Event::Window(window::Event::RedrawRequested(_)) = event {
             let range = self.range_in(layout.bounds().y, viewport);
             if range != tree.state.downcast_ref::<State>().range {
+                if let Some(on_scroll) = self.on_scroll {
+                    shell.publish(on_scroll(range.clone()));
+                }
                 self.rebuild(tree, range);
                 // The nodes in `layout` belong to the previous rows.
                 shell.invalidate_layout();

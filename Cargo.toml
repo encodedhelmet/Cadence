@@ -15,6 +15,7 @@ gstreamer = "0.25"
 gstreamer-pbutils = "0.25"
 i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
 i18n-embed-fl = "0.10"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 lofty = "0.22"
 open = "5"
 rand = "0.9"

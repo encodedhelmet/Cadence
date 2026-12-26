@@ -2,6 +2,7 @@
 
 mod app;
 mod config;
+mod covers;
 mod export;
 mod i18n;
 mod import;

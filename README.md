@@ -3,6 +3,7 @@
 A music player for the [COSMIC](https://system76.com/cosmic) desktop, written in Rust with [libcosmic](https://github.com/pop-os/libcosmic). It plays the tracks in your music folder and follows your COSMIC theme.
 
 - Browse by song, album or artist, and search
+- See the cover of every song and album, from its tags or its folder
 - See each track's metadata: title, artist, album, length, genre, year, track number, codec, bitrate and more
 - Create playlists, and reorder, shuffle or repeat them
 - Export playlists as M3U8, M3U, PLS, XSPF or WPL files for other players

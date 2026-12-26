@@ -85,7 +85,7 @@ fn compact(state: &State, narrow: bool) -> Element<'_, Message> {
 fn track(state: &State, cover: f32) -> Element<'_, Message> {
     let spacing = theme::spacing();
     let playback = &state.playback;
-    let art = artwork::cover(playback.art.as_ref(), cover);
+    let art = artwork::cover(playback.art.as_ref(), icons::TRACK, cover);
     let Some(track) = &playback.current else {
         return widget::row::with_capacity(2)
             .push(art)
