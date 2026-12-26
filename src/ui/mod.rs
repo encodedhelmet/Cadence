@@ -22,16 +22,6 @@ use cosmic::iced::core::text::{Ellipsize, EllipsizeHeightLimit, Wrapping};
 use cosmic::widget::{self, ContextDrawer, Text};
 use cosmic::{Element, Renderer, Theme, theme};
 
-/// Id of the search field. Focus it when the search opens.
-pub fn search_id() -> widget::Id {
-    widget::Id::new("search")
-}
-
-/// Id of the name field in the playlist dialogs. Focus it when such a dialog opens.
-pub fn dialog_input_id() -> widget::Id {
-    widget::Id::new("playlist-name")
-}
-
 /// The main content area.
 pub fn content(state: &State) -> Element<'_, Message> {
     match state.page {

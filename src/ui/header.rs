@@ -5,7 +5,7 @@
 use super::{icon_button, icons, menus};
 use crate::fl;
 use crate::message::Message;
-use crate::model::{ScanStatus, State};
+use crate::model::{SEARCH_INPUT, ScanStatus, State};
 use cosmic::iced::{Alignment, Length};
 use cosmic::{Element, theme, widget};
 
@@ -41,7 +41,7 @@ fn actions(state: &State, width: f32) -> Element<'_, Message> {
 
     let search: Element<_> = if state.search_active {
         widget::search_input(fl!("search-placeholder"), state.search.as_str())
-            .id(super::search_id())
+            .id(widget::Id::new(SEARCH_INPUT))
             .width(Length::Fixed((width - RESERVED).clamp(96.0, SEARCH_WIDTH)))
             .on_input(Message::Search)
             .on_clear(Message::ToggleSearch)

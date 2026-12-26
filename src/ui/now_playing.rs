@@ -184,7 +184,7 @@ fn seek(state: &State) -> Element<'_, Message> {
     };
     let length = playback
         .duration
-        .filter(|length| playback.current.is_some() && !length.is_zero());
+        .filter(|length| playback.status != PlayStatus::Stopped && !length.is_zero());
     let slider: Element<_> = match length {
         Some(length) => {
             let length = length.as_secs_f64();

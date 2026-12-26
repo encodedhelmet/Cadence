@@ -1,25 +1,78 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+use crate::config::Config;
+use crate::library::{self, Index, Query};
 use crate::message::Message;
-use crate::model::State;
-use crate::{fl, ui};
-use cosmic::app::{Core, Task, context_drawer::ContextDrawer};
-use cosmic::widget::{self, about::About, nav_bar};
-use cosmic::{Application, Element};
+use crate::model::{
+    DIALOG_INPUT, Dialog, Page, PlayStatus, RepeatMode, Row, SEARCH_INPUT, ScanStatus, SortKey,
+    State, Track, TrackId,
+};
+use crate::player::{Player, PlayerEvent, PlayerEventKind};
+use crate::playlists::{self, Store};
+use crate::queue::{Queue, Removed};
+use crate::{fl, metadata, ui};
+use cosmic::app::{Core, CosmicFlags, Task};
+use cosmic::cosmic_config::{self, CosmicConfigEntry};
+use cosmic::iced::keyboard::{self, Key, key::Named};
+use cosmic::iced::{Event, Subscription, event};
+use cosmic::widget::{self, ContextDrawer, Toast, Toasts, about::About, icon, image, nav_bar};
+use cosmic::{Application, ApplicationExt, Element};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 pub const APP_ID: &str = "com.github.encodedhelmet.Cadence";
 const APP_ICON: &[u8] = include_bytes!("../resources/icons/hicolor/scalable/apps/icon.svg");
+
+/// Past this point, going back restarts the track instead.
+const RESTART_AFTER: Duration = Duration::from_secs(3);
+/// Give up on a queue after this many tracks in a row could not be played.
+const MAX_FAILURES: usize = 100;
+/// Settings are written once they have not changed for this long.
+const SAVE_DELAY: Duration = Duration::from_millis(500);
+/// How long changes reported by the configuration may be echoes of our own.
+const ECHO_PERIOD: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Clone)]
+pub struct Flags {
+    pub music_dir: PathBuf,
+}
+
+impl CosmicFlags for Flags {
+    type SubCommand = String;
+    type Args = Vec<String>;
+}
 
 pub struct App {
     core: Core,
     about: About,
     nav: nav_bar::Model,
+    toasts: Toasts<Message>,
     state: State,
+
+    index: Index,
+    queue: Queue,
+    /// `None` if GStreamer is unusable.
+    player: Option<Player>,
+    /// The queue was played to its end, so playing again starts it over.
+    finished: bool,
+    /// Tracks in a row that could not be played.
+    failures: usize,
+    /// Where the user is dragging the seek slider to.
+    seek_target: Option<Duration>,
+
+    store: Option<Store>,
+    config_file: Option<cosmic_config::Config>,
+    config: Config,
+    /// Counts changes to the settings.
+    config_revision: u64,
+    config_unsaved: bool,
+    config_saved_at: Option<Instant>,
 }
 
 impl Application for App {
     type Executor = cosmic::executor::Default;
-    type Flags = ();
+    type Flags = Flags;
     type Message = Message;
     const APP_ID: &'static str = APP_ID;
 
@@ -31,24 +84,38 @@ impl Application for App {
         &mut self.core
     }
 
-    fn init(core: Core, (): Self::Flags) -> (Self, Task<Message>) {
-        let about = About::default()
-            .name(fl!("app-title"))
-            .icon(widget::icon::from_svg_bytes(APP_ICON))
-            .version(env!("CARGO_PKG_VERSION"))
-            .links([(fl!("repository"), env!("CARGO_PKG_REPOSITORY"))])
-            .license(env!("CARGO_PKG_LICENSE"));
-        let app = Self {
-            core,
-            about,
-            nav: nav_bar::Model::default(),
-            state: State::default(),
+    fn init(core: Core, flags: Flags) -> (Self, Task<Message>) {
+        let config_file = cosmic_config::Config::new(APP_ID, Config::VERSION)
+            .inspect_err(|why| tracing::error!(%why, "settings will not be kept"))
+            .ok();
+        let store = dirs::data_dir().map(|dir| Store::new(dir.join(APP_ID).join("playlists.json")));
+        if store.is_none() {
+            tracing::error!("no data directory, playlists will not be kept");
+        }
+        let (mut app, load) = Self::new(core, flags, store, config_file);
+        let player = match Player::new(None) {
+            Ok(player) => {
+                app.set_player(player);
+                Task::none()
+            }
+            Err(why) => {
+                tracing::error!(error = format!("{why:#}"), "no playback");
+                app.toast(fl!("toast-no-player", reason = why.to_string()))
+            }
         };
-        (app, Task::none())
+        let start = Task::batch([load, player, app.scan(), app.update_title()]);
+        (app, start)
     }
 
     fn nav_model(&self) -> Option<&nav_bar::Model> {
         Some(&self.nav)
+    }
+
+    fn on_nav_select(&mut self, id: nav_bar::Id) -> Task<Message> {
+        match self.nav.data::<Page>(id).cloned() {
+            Some(page) => self.update(Message::Open(page)),
+            None => Task::none(),
+        }
     }
 
     fn header_start(&self) -> Vec<Element<'_, Message>> {
@@ -60,7 +127,7 @@ impl Application for App {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        ui::content(&self.state)
+        widget::toaster(&self.toasts, ui::content(&self.state))
     }
 
     fn footer(&self) -> Option<Element<'_, Message>> {
@@ -75,7 +142,1237 @@ impl Application for App {
         ui::context_drawer(&self.state, &self.about)
     }
 
-    fn update(&mut self, _message: Message) -> Task<Message> {
+    fn on_escape(&mut self) -> Task<Message> {
+        if self.state.dialog.is_some() {
+            self.state.dialog = None;
+        } else if self.state.search_active {
+            self.close_search();
+            self.refresh();
+        }
         Task::none()
+    }
+
+    /// Ctrl+F
+    fn on_search(&mut self) -> Task<Message> {
+        if self.state.dialog.is_some() {
+            return Task::none();
+        }
+        self.state.search_active = true;
+        focus(SEARCH_INPUT)
+    }
+
+    fn on_app_exit(&mut self) -> Option<Message> {
+        self.save_config();
+        None
+    }
+
+    fn on_close_requested(&self, _id: cosmic::iced::window::Id) -> Option<Message> {
+        if self.config_unsaved {
+            self.write_config();
+        }
+        None
+    }
+
+    fn subscription(&self) -> Subscription<Message> {
+        let mut subscriptions = vec![
+            self.core
+                .watch_config::<Config>(APP_ID)
+                .map(|update| Message::ConfigChanged(update.config)),
+        ];
+        if self.state.dialog.is_none() {
+            subscriptions.push(event::listen_with(shortcut));
+        }
+        if let Some(player) = &self.player {
+            subscriptions.push(player.events().map(Message::Player));
+            if self.state.playback.status == PlayStatus::Playing {
+                subscriptions.push(player.ticks().map(Message::Tick));
+            }
+        }
+        Subscription::batch(subscriptions)
+    }
+
+    fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            // Playback
+            Message::PlayRow(index) => return self.play_row(index),
+            Message::PlayAll => return self.play_all(),
+            Message::ShuffleAll => {
+                self.set_shuffle(true);
+                return Task::batch([self.play_all(), self.settings_changed()]);
+            }
+            Message::PlayPause => return self.play_pause(),
+            Message::Next => {
+                self.failures = 0;
+                return self.next(true);
+            }
+            Message::Previous => return self.previous(),
+            Message::SeekPreview(seconds) => {
+                if let Ok(position) = Duration::try_from_secs_f64(seconds)
+                    && self.state.playback.status != PlayStatus::Stopped
+                {
+                    self.seek_target = Some(position);
+                    self.state.playback.position = position;
+                }
+            }
+            Message::SeekCommit => {
+                if let Some(position) = self.seek_target.take() {
+                    self.seek(position);
+                }
+            }
+            Message::SetVolume(volume) => {
+                if volume.is_finite() {
+                    self.state.playback.volume = volume.clamp(0.0, 1.0);
+                    self.state.playback.muted = false;
+                    self.apply_volume();
+                    return self.settings_changed();
+                }
+            }
+            Message::ToggleMute => {
+                self.state.playback.muted = !self.state.playback.muted;
+                self.apply_volume();
+            }
+            Message::ToggleShuffle => {
+                self.set_shuffle(!self.state.playback.shuffle);
+                return self.settings_changed();
+            }
+            Message::CycleRepeat => {
+                self.state.playback.repeat = match self.state.playback.repeat {
+                    RepeatMode::Off => RepeatMode::All,
+                    RepeatMode::All => RepeatMode::One,
+                    RepeatMode::One => RepeatMode::Off,
+                };
+                return self.settings_changed();
+            }
+            Message::PlayNext(id) => {
+                let title = self.track(&id).display_title();
+                self.queue.play_next(id);
+                self.queue_changed();
+                return self.toast(fl!("toast-queued", title = title));
+            }
+            Message::Enqueue(id) => {
+                let title = self.track(&id).display_title();
+                self.queue.enqueue(id);
+                self.queue_changed();
+                return self.toast(fl!("toast-queued", title = title));
+            }
+            Message::RemoveFromQueue(index) => return self.remove_from_queue(index),
+            Message::ClearQueue => {
+                self.queue.clear();
+                self.stop();
+                return self.show_current();
+            }
+
+            // Browsing
+            Message::Open(page) => {
+                // Albums and artists open in album order, whatever order the songs are in.
+                (self.state.sort, self.state.sort_descending) = match page {
+                    Page::Album(..) | Page::Artist(_) => (SortKey::Album, false),
+                    _ => (self.config.sort, self.config.sort_descending),
+                };
+                self.state.page = page;
+                self.close_search();
+                self.refresh();
+                self.activate_nav();
+            }
+            Message::ToggleSearch => {
+                if self.state.search_active {
+                    self.close_search();
+                    self.refresh();
+                } else {
+                    return self.on_search();
+                }
+            }
+            Message::Search(text) => {
+                self.state.search = text;
+                self.refresh();
+            }
+            Message::Sort(key) => return self.sort(key),
+            Message::Rescan => {
+                if self.state.scan != ScanStatus::Scanning {
+                    return self.scan();
+                }
+            }
+
+            // Playlists
+            Message::NewPlaylistDialog(tracks) => {
+                self.state.dialog = Some(Dialog::NewPlaylist(String::new(), tracks));
+                return focus(DIALOG_INPUT);
+            }
+            Message::RenamePlaylistDialog(id) => {
+                if let Some(playlist) = self.state.playlists.iter().find(|p| p.id == id) {
+                    self.state.dialog = Some(Dialog::RenamePlaylist(id, playlist.name.clone()));
+                    return focus(DIALOG_INPUT);
+                }
+            }
+            Message::DeletePlaylistDialog(id) => {
+                self.state.dialog = Some(Dialog::DeletePlaylist(id));
+            }
+            Message::DialogText(text) => {
+                if let Some(Dialog::NewPlaylist(name, _) | Dialog::RenamePlaylist(_, name)) =
+                    &mut self.state.dialog
+                {
+                    *name = text;
+                }
+            }
+            Message::DialogConfirm => return self.confirm_dialog(),
+            Message::DialogCancel => self.state.dialog = None,
+            Message::AddToPlaylist(id, track) => {
+                if playlists::add(&mut self.state.playlists, id, &track) {
+                    let title = self.track(&track).display_title();
+                    let name = self.playlist_name(id);
+                    return Task::batch([
+                        self.playlists_changed(),
+                        self.toast(fl!("toast-added", title = title, playlist = name)),
+                    ]);
+                }
+            }
+            Message::RemoveFromPlaylist(id, position) => {
+                if playlists::remove(&mut self.state.playlists, id, position) {
+                    return self.playlists_changed();
+                }
+            }
+            Message::MoveInPlaylist(id, position, offset) => {
+                if playlists::shift(&mut self.state.playlists, id, position, offset) {
+                    return self.playlists_changed();
+                }
+            }
+
+            // Window
+            Message::ToggleContext(page) => {
+                if self.state.context_page == page {
+                    let show = !self.core.show_context();
+                    self.set_show_context(show);
+                } else {
+                    self.state.context_page = page;
+                    self.set_show_context(true);
+                }
+            }
+            Message::LaunchUrl(url) => {
+                if let Err(why) = open::that_detached(&url) {
+                    tracing::error!(%url, %why, "opening a link");
+                }
+            }
+            Message::CloseToast(id) => self.toasts.remove(id),
+
+            // Engine
+            Message::LibraryLoaded(result) => return self.library_loaded(result),
+            Message::ArtLoaded(id, art) => {
+                let current = self.state.playback.current.as_ref();
+                if current.is_some_and(|track| track.id == id) {
+                    self.state.playback.art = art.map(image::Handle::from_bytes);
+                }
+            }
+            Message::Player(event) => return self.player_event(event),
+            Message::Tick(position) => {
+                if !position.is_zero() {
+                    self.failures = 0;
+                }
+                if self.seek_target.is_none() && self.state.playback.status == PlayStatus::Playing {
+                    self.state.playback.position = position;
+                }
+            }
+            Message::ConfigChanged(config) => {
+                let echo = self.config_unsaved
+                    || self
+                        .config_saved_at
+                        .is_some_and(|at| at.elapsed() < ECHO_PERIOD);
+                if !echo && config != self.config {
+                    self.config = config;
+                    self.apply_config();
+                    self.refresh();
+                }
+            }
+            Message::SaveSettings(revision) => {
+                if revision == self.config_revision {
+                    self.save_config();
+                }
+            }
+        }
+        Task::none()
+    }
+}
+
+impl App {
+    fn new(
+        core: Core,
+        flags: Flags,
+        mut store: Option<Store>,
+        config_file: Option<cosmic_config::Config>,
+    ) -> (Self, Task<Message>) {
+        let about = About::default()
+            .name(fl!("app-title"))
+            .icon(widget::icon::from_svg_bytes(APP_ICON))
+            .version(env!("CARGO_PKG_VERSION"))
+            .links([(fl!("repository"), env!("CARGO_PKG_REPOSITORY"))])
+            .license(env!("CARGO_PKG_LICENSE"));
+        let config = config_file.as_ref().map_or_else(Config::default, |file| {
+            Config::get_entry(file).unwrap_or_else(|(_, config)| config)
+        });
+        let playlists = store.as_mut().map_or(Ok(Vec::new()), Store::load);
+
+        let mut app = Self {
+            core,
+            about,
+            nav: nav_bar::Model::default(),
+            toasts: Toasts::new(Message::CloseToast),
+            state: State {
+                music_dir: flags.music_dir,
+                ..State::default()
+            },
+            index: Index::default(),
+            queue: Queue::default(),
+            player: None,
+            finished: false,
+            failures: 0,
+            seek_target: None,
+            store,
+            config_file,
+            config,
+            config_revision: 0,
+            config_unsaved: false,
+            config_saved_at: None,
+        };
+        let task = match playlists {
+            Ok(playlists) => {
+                app.state.playlists = playlists;
+                Task::none()
+            }
+            Err(why) => {
+                tracing::error!(error = format!("{why:#}"), "reading the playlists");
+                app.toast(fl!("toast-playlists-unreadable"))
+            }
+        };
+        app.apply_config();
+        app.rebuild_nav();
+        app.refresh();
+        (app, task)
+    }
+
+    fn set_player(&mut self, player: Player) {
+        self.player = Some(player);
+        self.apply_volume();
+    }
+}
+
+/// Keyboard shortcuts, for keys that no widget made use of.
+fn shortcut(
+    event: Event,
+    status: event::Status,
+    _window: cosmic::iced::window::Id,
+) -> Option<Message> {
+    let Event::Keyboard(keyboard::Event::KeyPressed {
+        key,
+        modifiers,
+        repeat: false,
+        ..
+    }) = event
+    else {
+        return None;
+    };
+    if status == event::Status::Captured {
+        return None;
+    }
+    let ctrl = modifiers == keyboard::Modifiers::CTRL;
+    match key.as_ref() {
+        Key::Character(" ") if modifiers.is_empty() => Some(Message::PlayPause),
+        Key::Named(Named::ArrowRight) if ctrl => Some(Message::Next),
+        Key::Named(Named::ArrowLeft) if ctrl => Some(Message::Previous),
+        _ => None,
+    }
+}
+
+fn focus(id: &'static str) -> Task<Message> {
+    widget::text_input::focus(widget::Id::new(id))
+}
+
+/// Playback
+impl App {
+    /// The library's record of a track, or a bare one if it is not in there.
+    fn track(&self, id: &TrackId) -> Arc<Track> {
+        self.state
+            .library
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| Arc::new(Track::untagged(id)))
+    }
+
+    fn play_row(&mut self, index: usize) -> Task<Message> {
+        let Some(row) = self.state.rows.get(index) else {
+            return Task::none();
+        };
+        if self.state.page == Page::Queue {
+            self.queue.jump(row.position);
+        } else {
+            if !row.available {
+                let title = row.track.display_title();
+                return self.toast(fl!("toast-missing", title = title));
+            }
+            let available = |rows: &[Row]| rows.iter().filter(|row| row.available).count();
+            let start = available(&self.state.rows[..index]);
+            self.queue.set(available_ids(&self.state.rows), Some(start));
+        }
+        self.failures = 0;
+        self.play_current()
+    }
+
+    fn play_all(&mut self) -> Task<Message> {
+        let tracks: Vec<TrackId> = match self.state.page {
+            // Start over from the order the tracks were queued in.
+            Page::Queue if self.state.search.is_empty() => {
+                self.queue.original_tracks().cloned().collect()
+            }
+            // These pages list no tracks, so play everything.
+            Page::Albums | Page::Artists => self
+                .index
+                .tracks(
+                    &Page::Songs,
+                    &Query::default(),
+                    self.config.sort,
+                    self.config.sort_descending,
+                )
+                .iter()
+                .map(|track| track.id.clone())
+                .collect(),
+            _ => available_ids(&self.state.rows),
+        };
+        if tracks.is_empty() {
+            return Task::none();
+        }
+        self.queue.set(tracks, None);
+        self.failures = 0;
+        self.play_current()
+    }
+
+    fn play_pause(&mut self) -> Task<Message> {
+        match self.state.playback.status {
+            PlayStatus::Playing => {
+                if let Some(player) = &self.player {
+                    player.pause();
+                }
+                self.state.playback.status = PlayStatus::Paused;
+                Task::none()
+            }
+            PlayStatus::Paused => {
+                if let Some(player) = &self.player {
+                    player.resume();
+                }
+                self.state.playback.status = PlayStatus::Playing;
+                Task::none()
+            }
+            PlayStatus::Stopped => {
+                self.failures = 0;
+                if self.queue.is_empty() {
+                    return self.play_all();
+                }
+                if self.finished || self.queue.current().is_none() {
+                    // On to what was queued since, or else back to the start.
+                    self.queue.advance(RepeatMode::All, true);
+                }
+                self.play_current()
+            }
+        }
+    }
+
+    /// Moves on, or stops at the end of the queue.
+    fn next(&mut self, record: bool) -> Task<Message> {
+        // Repeating one track is about its end. Asked to move on, treat the queue as repeating.
+        let repeat = match self.state.playback.repeat {
+            RepeatMode::Off => RepeatMode::Off,
+            RepeatMode::All | RepeatMode::One => RepeatMode::All,
+        };
+        if self.queue.advance(repeat, record) {
+            self.play_current()
+        } else {
+            self.finish();
+            Task::none()
+        }
+    }
+
+    fn previous(&mut self) -> Task<Message> {
+        self.failures = 0;
+        let position = self.player.as_ref().and_then(Player::position);
+        let restart = position.unwrap_or(self.state.playback.position) > RESTART_AFTER;
+        if !restart && self.queue.previous(self.state.playback.repeat) {
+            return self.play_current();
+        }
+        if self.state.playback.status == PlayStatus::Stopped {
+            if self.queue.current().is_some() {
+                return self.play_current();
+            }
+        } else {
+            self.seek(Duration::ZERO);
+        }
+        Task::none()
+    }
+
+    /// Plays the queue's current entry from the beginning.
+    fn play_current(&mut self) -> Task<Message> {
+        let Some(id) = self.queue.current().cloned() else {
+            self.stop();
+            return self.show_current();
+        };
+        self.finished = false;
+        if let Some(player) = &self.player {
+            player.load(&id);
+            self.state.playback.status = PlayStatus::Playing;
+            // The audio server may have restored another volume for a new stream.
+            self.apply_volume();
+        }
+        self.show_current()
+    }
+
+    /// Makes the queue's current entry the shown track, at the beginning.
+    fn show_current(&mut self) -> Task<Message> {
+        let track = self.queue.current().map(|id| self.track(id));
+        self.seek_target = None;
+        let playback = &mut self.state.playback;
+        playback.position = Duration::ZERO;
+        playback.duration = track.as_ref().and_then(|track| track.duration);
+        playback.current = track.clone();
+        self.queue_changed();
+        let art = match track {
+            // The old cover stays up until then, which avoids flicker within an album.
+            Some(track) => cosmic::task::future(async move {
+                let id = track.id.clone();
+                let art = tokio::task::spawn_blocking(move || metadata::art(&track.id)).await;
+                Message::ArtLoaded(id, art.ok().flatten())
+            }),
+            None => {
+                self.state.playback.art = None;
+                Task::none()
+            }
+        };
+        Task::batch([art, self.update_title()])
+    }
+
+    /// Stops at the end of the queue.
+    fn finish(&mut self) {
+        self.stop();
+        self.finished = true;
+    }
+
+    fn stop(&mut self) {
+        if let Some(player) = &self.player {
+            player.stop();
+        }
+        self.finished = false;
+        self.seek_target = None;
+        self.state.playback.status = PlayStatus::Stopped;
+        self.state.playback.position = Duration::ZERO;
+    }
+
+    fn seek(&mut self, position: Duration) {
+        self.seek_target = None;
+        let Some(player) = &self.player else { return };
+        if self.state.playback.status == PlayStatus::Stopped {
+            return;
+        }
+        let position = match self.state.playback.duration {
+            Some(duration) => position.min(duration),
+            None => position,
+        };
+        if player.seek(position) {
+            self.state.playback.position = position;
+        } else if let Some(position) = player.position() {
+            self.state.playback.position = position;
+        }
+    }
+
+    fn player_event(&mut self, event: PlayerEvent) -> Task<Message> {
+        let Some(player) = &self.player else {
+            return Task::none();
+        };
+        if event.generation != player.generation() {
+            return Task::none();
+        }
+        match event.kind {
+            PlayerEventKind::EndOfTrack => {
+                // Some broken files just end at once. They must not repeat forever.
+                if player.position().is_none_or(|position| position.is_zero()) {
+                    return self.track_failed();
+                }
+                self.failures = 0;
+                if self.state.playback.repeat == RepeatMode::One {
+                    self.play_current()
+                } else {
+                    self.next(true)
+                }
+            }
+            PlayerEventKind::Error(why) => {
+                tracing::warn!(track = ?self.queue.current(), %why, "unplayable");
+                let title = match &self.state.playback.current {
+                    Some(track) => track.display_title(),
+                    None => String::new(),
+                };
+                let toast = self.toast(fl!("toast-unplayable", title = title));
+                Task::batch([toast, self.track_failed()])
+            }
+            PlayerEventKind::DurationChanged => {
+                if let Some(duration) = player.duration() {
+                    self.state.playback.duration = Some(duration);
+                }
+                Task::none()
+            }
+            PlayerEventKind::ClockLost => {
+                if self.state.playback.status == PlayStatus::Playing {
+                    player.reclock();
+                }
+                Task::none()
+            }
+        }
+    }
+
+    /// Moves on from a track that could not be played, unless that is true of all of them.
+    fn track_failed(&mut self) -> Task<Message> {
+        self.failures += 1;
+        if self.failures >= self.queue.len().min(MAX_FAILURES) {
+            self.failures = 0;
+            self.finish();
+            return self.toast(fl!("toast-nothing-playable"));
+        }
+        self.next(false)
+    }
+
+    fn remove_from_queue(&mut self, index: usize) -> Task<Message> {
+        match self.queue.remove(index, self.state.playback.repeat) {
+            Removed::Nothing => Task::none(),
+            Removed::Other => {
+                self.queue_changed();
+                Task::none()
+            }
+            Removed::Current if self.state.playback.status == PlayStatus::Playing => {
+                self.play_current()
+            }
+            Removed::Current => {
+                self.stop();
+                self.show_current()
+            }
+        }
+    }
+
+    fn set_shuffle(&mut self, shuffle: bool) {
+        self.state.playback.shuffle = shuffle;
+        self.queue.set_shuffle(shuffle);
+        self.queue_changed();
+    }
+
+    fn queue_changed(&mut self) {
+        self.state.playback.queue_index = self.queue.position();
+        if self.state.page == Page::Queue {
+            self.refresh();
+        }
+    }
+
+    fn apply_volume(&self) {
+        if let Some(player) = &self.player {
+            player.set_volume(self.state.playback.volume);
+            player.set_muted(self.state.playback.muted);
+        }
+    }
+}
+
+fn available_ids(rows: &[Row]) -> Vec<TrackId> {
+    rows.iter()
+        .filter(|row| row.available)
+        .map(|row| row.track.id.clone())
+        .collect()
+}
+
+/// Browsing
+impl App {
+    fn scan(&mut self) -> Task<Message> {
+        self.state.scan = ScanStatus::Scanning;
+        let dir = self.state.music_dir.clone();
+        cosmic::task::future(async move {
+            let result = tokio::task::spawn_blocking(move || library::scan(&dir)).await;
+            Message::LibraryLoaded(result.unwrap_or_else(|why| {
+                tracing::error!(%why, "scanning");
+                Err(fl!("scan-crashed"))
+            }))
+        })
+    }
+
+    fn library_loaded(&mut self, result: Result<Vec<Arc<Track>>, String>) -> Task<Message> {
+        match result {
+            Ok(tracks) => {
+                self.index = Index::new(&tracks);
+                self.state.library = tracks.into_iter().map(|t| (t.id.clone(), t)).collect();
+                self.state.scan = ScanStatus::Ready;
+            }
+            Err(why) => self.state.scan = ScanStatus::Failed(why),
+        }
+        self.refresh();
+        // The tags of the current track may have been edited.
+        if let Some(current) = &self.state.playback.current
+            && let Some(track) = self.state.library.get(&current.id)
+        {
+            self.state.playback.current = Some(track.clone());
+            return self.update_title();
+        }
+        Task::none()
+    }
+
+    /// Recomputes what the current page lists.
+    fn refresh(&mut self) {
+        let query = Query::new(&self.state.search);
+        self.state.albums = self.index.albums(&query);
+        self.state.artists = self.index.artists(&query);
+        self.state.rows = match &self.state.page {
+            Page::Albums | Page::Artists => Vec::new(),
+            Page::Queue => self.rows(self.queue.tracks().cloned(), &query),
+            Page::Playlist(id) => match self.state.playlists.iter().find(|p| p.id == *id) {
+                Some(playlist) => self.rows(
+                    playlist.tracks.iter().map(|path| path.as_path().into()),
+                    &query,
+                ),
+                None => Vec::new(),
+            },
+            page => self
+                .index
+                .tracks(page, &query, self.state.sort, self.state.sort_descending)
+                .into_iter()
+                .enumerate()
+                .map(|(position, track)| Row {
+                    track,
+                    position,
+                    available: true,
+                })
+                .collect(),
+        };
+    }
+
+    fn rows(&self, ids: impl Iterator<Item = TrackId>, query: &Query) -> Vec<Row> {
+        // Do not declare everything missing before the first scan is through.
+        let unknown = self.state.library.is_empty() && self.state.scan == ScanStatus::Scanning;
+        ids.enumerate()
+            .filter_map(|(position, id)| match self.state.library.get(&id) {
+                Some(track) => self.index.matches(&id, query).then(|| Row {
+                    track: track.clone(),
+                    position,
+                    available: true,
+                }),
+                None => {
+                    let track = Track::untagged(&id);
+                    query.matches_track(&track).then(|| Row {
+                        track: Arc::new(track),
+                        position,
+                        available: unknown,
+                    })
+                }
+            })
+            .collect()
+    }
+
+    fn sort(&mut self, key: SortKey) -> Task<Message> {
+        // The queue and playlists have an order of their own.
+        if matches!(self.state.page, Page::Queue | Page::Playlist(_)) {
+            return Task::none();
+        }
+        self.state.sort_descending = self.state.sort == key && !self.state.sort_descending;
+        self.state.sort = key;
+        self.refresh();
+        // Sorting one album or artist is not meant for the song list.
+        if matches!(self.state.page, Page::Album(..) | Page::Artist(_)) {
+            return Task::none();
+        }
+        self.settings_changed()
+    }
+
+    fn close_search(&mut self) {
+        self.state.search.clear();
+        self.state.search_active = false;
+    }
+
+    fn rebuild_nav(&mut self) {
+        self.nav.clear();
+        for (name, icon_name, page) in [
+            (fl!("nav-songs"), "audio-x-generic-symbolic", Page::Songs),
+            (fl!("nav-albums"), "media-optical-symbolic", Page::Albums),
+            (fl!("nav-artists"), "system-users-symbolic", Page::Artists),
+            (fl!("nav-queue"), "view-list-symbolic", Page::Queue),
+        ] {
+            self.nav
+                .insert()
+                .text(name)
+                .icon(icon::from_name(icon_name))
+                .data(page);
+        }
+        for (i, playlist) in self.state.playlists.iter().enumerate() {
+            self.nav
+                .insert()
+                .text(playlist.name.clone())
+                .icon(icon::from_name("playlist-symbolic"))
+                .data(Page::Playlist(playlist.id))
+                .divider_above(i == 0);
+        }
+        self.activate_nav();
+    }
+
+    /// Highlights the current page, or the list it was opened from.
+    fn activate_nav(&mut self) {
+        let page = match &self.state.page {
+            Page::Album(..) => &Page::Albums,
+            Page::Artist(_) => &Page::Artists,
+            page => page,
+        };
+        let entry = self
+            .nav
+            .iter()
+            .find(|id| self.nav.data::<Page>(*id) == Some(page));
+        if let Some(entry) = entry {
+            self.nav.activate(entry);
+        }
+    }
+
+    fn update_title(&mut self) -> Task<Message> {
+        let title = match &self.state.playback.current {
+            Some(track) => match &track.artist {
+                Some(artist) => format!("{} — {artist}", track.display_title()),
+                None => track.display_title(),
+            },
+            None => fl!("app-title"),
+        };
+        match self.core.main_window_id() {
+            Some(id) => self.set_window_title(title, id),
+            None => Task::none(),
+        }
+    }
+
+    fn toast(&mut self, message: String) -> Task<Message> {
+        self.toasts
+            .push(Toast::new(message))
+            .map(cosmic::Action::App)
+    }
+}
+
+/// Playlists
+impl App {
+    fn playlist_name(&self, id: u64) -> String {
+        let playlist = self.state.playlists.iter().find(|p| p.id == id);
+        playlist.map(|p| p.name.clone()).unwrap_or_default()
+    }
+
+    fn confirm_dialog(&mut self) -> Task<Message> {
+        match self.state.dialog.take() {
+            Some(Dialog::NewPlaylist(name, tracks)) => {
+                let paths = tracks.iter().map(|id| id.to_path_buf()).collect();
+                match playlists::create(&mut self.state.playlists, &name, paths) {
+                    Some(id) => {
+                        let save = self.playlists_changed();
+                        // Stay with the track that was added, but show an empty new playlist.
+                        let open = match tracks.first() {
+                            Some(_) => Task::none(),
+                            None => self.update(Message::Open(Page::Playlist(id))),
+                        };
+                        return Task::batch([save, open]);
+                    }
+                    None => self.state.dialog = Some(Dialog::NewPlaylist(name, tracks)),
+                }
+            }
+            Some(Dialog::RenamePlaylist(id, name)) => {
+                if playlists::rename(&mut self.state.playlists, id, &name) {
+                    return self.playlists_changed();
+                }
+                self.state.dialog = Some(Dialog::RenamePlaylist(id, name));
+            }
+            Some(Dialog::DeletePlaylist(id)) => {
+                if !playlists::delete(&mut self.state.playlists, id) {
+                    return Task::none();
+                }
+                let save = self.playlists_changed();
+                let leave = if self.state.page == Page::Playlist(id) {
+                    self.update(Message::Open(Page::Songs))
+                } else {
+                    Task::none()
+                };
+                return Task::batch([save, leave]);
+            }
+            None => (),
+        }
+        Task::none()
+    }
+
+    fn playlists_changed(&mut self) -> Task<Message> {
+        self.rebuild_nav();
+        if matches!(self.state.page, Page::Playlist(_)) {
+            self.refresh();
+        }
+        let Some(store) = &self.store else {
+            return Task::none();
+        };
+        if let Err(why) = store.save(&self.state.playlists) {
+            tracing::error!(error = format!("{why:#}"), "saving the playlists");
+            return self.toast(fl!("toast-playlists-unsaved"));
+        }
+        Task::none()
+    }
+}
+
+/// Settings
+impl App {
+    fn apply_config(&mut self) {
+        let volume = self.config.volume;
+        self.state.playback.volume = if volume.is_finite() {
+            volume.clamp(0.0, 1.0)
+        } else {
+            Config::default().volume
+        };
+        self.state.playback.repeat = self.config.repeat;
+        if !matches!(self.state.page, Page::Album(..) | Page::Artist(_)) {
+            self.state.sort = self.config.sort;
+            self.state.sort_descending = self.config.sort_descending;
+        }
+        self.apply_volume();
+        self.set_shuffle(self.config.shuffle);
+    }
+
+    /// Takes over the settings from the state, and writes them once they have settled.
+    fn settings_changed(&mut self) -> Task<Message> {
+        self.config.volume = self.state.playback.volume;
+        self.config.shuffle = self.state.playback.shuffle;
+        self.config.repeat = self.state.playback.repeat;
+        if !matches!(self.state.page, Page::Album(..) | Page::Artist(_)) {
+            self.config.sort = self.state.sort;
+            self.config.sort_descending = self.state.sort_descending;
+        }
+        self.config_unsaved = true;
+        self.config_revision += 1;
+        let revision = self.config_revision;
+        cosmic::task::future(async move {
+            tokio::time::sleep(SAVE_DELAY).await;
+            Message::SaveSettings(revision)
+        })
+    }
+
+    fn save_config(&mut self) {
+        if self.config_unsaved {
+            self.write_config();
+            self.config_unsaved = false;
+            self.config_saved_at = Some(Instant::now());
+        }
+    }
+
+    fn write_config(&self) {
+        if let Some(file) = &self.config_file
+            && let Err(why) = self.config.write_entry(file)
+        {
+            tracing::error!(%why, "saving the settings");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::player::tests::{next_event, silent_player, wav};
+    use std::fs;
+    use std::path::Path;
+
+    /// An application without a window, playing to nowhere.
+    struct Fixture {
+        app: App,
+        dir: tempfile::TempDir,
+    }
+
+    impl Fixture {
+        /// Tracks are named `a`, `b` and so on. Upper-case names are files that cannot be played.
+        fn new(names: &str) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            for name in names.chars() {
+                let path = dir.path().join(format!("{name}.wav"));
+                if name.is_uppercase() {
+                    fs::write(path, "garbage").unwrap();
+                } else {
+                    fs::write(path, wav(20)).unwrap();
+                }
+            }
+            let mut fixture = Self {
+                app: Self::start(dir.path()),
+                dir,
+            };
+            fixture.send(Message::Sort(SortKey::Title));
+            fixture
+        }
+
+        fn start(dir: &Path) -> App {
+            let flags = Flags {
+                music_dir: dir.to_owned(),
+            };
+            let store = Store::new(dir.join("playlists.json"));
+            let (mut app, _) = App::new(Core::default(), flags, Some(store), None);
+            app.set_player(silent_player());
+            _ = app.update(Message::LibraryLoaded(library::scan(dir)));
+            app
+        }
+
+        fn send(&mut self, message: Message) {
+            _ = self.app.update(message);
+        }
+
+        fn id(&self, name: &str) -> TrackId {
+            self.dir.path().join(format!("{name}.wav")).into()
+        }
+
+        fn current(&self) -> String {
+            let current = self.app.state.playback.current.as_ref();
+            current.map(|t| t.display_title()).unwrap_or_default()
+        }
+
+        fn status(&self) -> PlayStatus {
+            self.app.state.playback.status
+        }
+
+        fn rows(&self) -> String {
+            let rows = self.app.state.rows.iter();
+            rows.map(|row| row.track.display_title()).collect()
+        }
+
+        /// Delivers what the player reports until nothing has come for a while.
+        fn settle(&mut self) {
+            while let Some(event) = self.app.player.as_ref().and_then(next_event) {
+                self.send(Message::Player(event));
+            }
+        }
+
+        fn end_track(&mut self) {
+            let player = self.app.player.as_ref().unwrap();
+            let generation = player.generation();
+            crate::player::tests::wait_for_position(player, Duration::from_millis(1));
+            self.send(Message::Player(PlayerEvent {
+                generation,
+                kind: PlayerEventKind::EndOfTrack,
+            }));
+        }
+    }
+
+    #[test]
+    fn plays_the_visible_rows() {
+        let mut f = Fixture::new("abc");
+        f.send(Message::PlayRow(1));
+        assert_eq!((f.current(), f.status()), ("b".into(), PlayStatus::Playing));
+        assert_eq!(f.app.state.playback.queue_index, Some(1));
+        f.end_track();
+        assert_eq!(f.current(), "c");
+        f.end_track();
+        assert_eq!((f.current(), f.status()), ("c".into(), PlayStatus::Stopped));
+        // Playing again starts over.
+        f.send(Message::PlayPause);
+        assert_eq!((f.current(), f.status()), ("a".into(), PlayStatus::Playing));
+        f.send(Message::PlayPause);
+        assert_eq!(f.status(), PlayStatus::Paused);
+
+        f.send(Message::Search("c".into()));
+        f.send(Message::PlayAll);
+        assert_eq!((f.current(), f.app.queue.len()), ("c".into(), 1));
+    }
+
+    #[test]
+    fn repeat_one_applies_to_the_end_only() {
+        let mut f = Fixture::new("ab");
+        f.send(Message::PlayRow(0));
+        f.send(Message::CycleRepeat);
+        f.send(Message::CycleRepeat);
+        assert_eq!(f.app.state.playback.repeat, RepeatMode::One);
+        f.end_track();
+        assert_eq!(f.current(), "a");
+        f.send(Message::Next);
+        assert_eq!(f.current(), "b");
+    }
+
+    #[test]
+    fn previous_restarts_after_a_while() {
+        let mut f = Fixture::new("ab");
+        f.send(Message::PlayRow(1));
+        let player = f.app.player.as_ref().unwrap();
+        crate::player::tests::wait_for_position(player, Duration::from_millis(1));
+        f.send(Message::SeekPreview(10.0));
+        f.send(Message::Tick(Duration::from_secs(1)));
+        assert_eq!(f.app.state.playback.position, Duration::from_secs(10));
+        f.send(Message::SeekCommit);
+        let player = f.app.player.as_ref().unwrap();
+        crate::player::tests::wait_for_position(player, Duration::from_secs(9));
+        f.send(Message::Previous);
+        assert_eq!(f.current(), "b");
+        assert_eq!(f.app.state.playback.position, Duration::ZERO);
+        f.settle();
+        f.send(Message::Previous);
+        assert_eq!(f.current(), "a");
+    }
+
+    #[test]
+    fn skips_unplayable_tracks() {
+        let mut f = Fixture::new("aBCd");
+        f.send(Message::PlayRow(1));
+        f.settle();
+        assert_eq!((f.current(), f.status()), ("d".into(), PlayStatus::Playing));
+    }
+
+    #[test]
+    fn stops_when_nothing_is_playable() {
+        for repeat in 0..3 {
+            for shuffle in [false, true] {
+                let mut f = Fixture::new("ABC");
+                for _ in 0..repeat {
+                    f.send(Message::CycleRepeat);
+                }
+                if shuffle {
+                    f.send(Message::ToggleShuffle);
+                }
+                f.send(Message::PlayAll);
+                f.settle();
+                assert_eq!(f.status(), PlayStatus::Stopped);
+            }
+        }
+    }
+
+    #[test]
+    fn queue_page_follows_the_play_order() {
+        let mut f = Fixture::new("abcdef");
+        f.send(Message::PlayRow(3));
+        f.send(Message::Open(Page::Queue));
+        f.send(Message::ToggleShuffle);
+        assert_eq!(f.app.state.playback.queue_index, Some(0));
+        assert!(f.rows().starts_with('d'));
+        f.send(Message::PlayNext(f.id("a")));
+        assert_eq!(&f.rows()[..2], "da");
+        f.send(Message::RemoveFromQueue(0));
+        assert_eq!((f.current(), f.status()), ("a".into(), PlayStatus::Playing));
+        f.send(Message::PlayPause);
+        f.send(Message::RemoveFromQueue(0));
+        assert_eq!(f.status(), PlayStatus::Stopped);
+        assert_eq!(f.current(), f.rows()[..1]);
+        f.send(Message::ToggleShuffle);
+        assert_eq!(f.rows(), "abcef");
+        f.send(Message::ClearQueue);
+        assert_eq!((f.current(), f.rows()), (String::new(), String::new()));
+        // With an empty queue, play what the library has.
+        f.send(Message::Open(Page::Albums));
+        f.send(Message::PlayPause);
+        assert_eq!((f.current(), f.status()), ("a".into(), PlayStatus::Playing));
+    }
+
+    #[test]
+    fn stale_events_are_ignored() {
+        let mut f = Fixture::new("ab");
+        f.send(Message::PlayRow(0));
+        let generation = f.app.player.as_ref().unwrap().generation();
+        f.send(Message::PlayRow(0));
+        f.send(Message::Player(PlayerEvent {
+            generation,
+            kind: PlayerEventKind::EndOfTrack,
+        }));
+        assert_eq!(f.current(), "a");
+    }
+
+    #[test]
+    fn playlists_are_edited_and_kept() {
+        let mut f = Fixture::new("abc");
+        f.send(Message::NewPlaylistDialog(Vec::new()));
+        f.send(Message::DialogText("  ".into()));
+        f.send(Message::DialogConfirm);
+        assert!(f.app.state.dialog.is_some(), "blank names are refused");
+        f.send(Message::DialogText(" Mix ".into()));
+        f.send(Message::DialogConfirm);
+        let id = f.app.state.playlists[0].id;
+        assert_eq!(f.app.state.page, Page::Playlist(id));
+        assert_eq!(f.app.nav.text(f.app.nav.active()), Some("Mix"));
+
+        for name in ["a", "b", "a", "gone"] {
+            f.send(Message::AddToPlaylist(id, f.id(name)));
+        }
+        f.send(Message::MoveInPlaylist(id, 1, -1));
+        assert_eq!(f.rows(), "baagone");
+        assert!(!f.app.state.rows[3].available);
+        f.send(Message::PlayRow(2));
+        assert_eq!((f.current(), f.app.queue.len()), ("a".into(), 3));
+        assert_eq!(f.app.queue.position(), Some(2));
+
+        let again = Fixture::start(f.dir.path());
+        assert_eq!(again.state.playlists, f.app.state.playlists);
+
+        f.send(Message::DeletePlaylistDialog(id));
+        f.send(Message::DialogConfirm);
+        assert_eq!(f.app.state.page, Page::Songs);
+        assert!(f.app.state.playlists.is_empty());
+    }
+
+    #[test]
+    fn pages_reset_search_and_sorting() {
+        let mut f = Fixture::new("abc");
+        f.send(Message::Sort(SortKey::Title));
+        assert_eq!(f.rows(), "cba");
+        f.send(Message::ToggleSearch);
+        f.send(Message::Search("B".into()));
+        assert_eq!(f.rows(), "b");
+        f.send(Message::Open(Page::Artist("x".into())));
+        assert_eq!(f.app.state.sort, SortKey::Album);
+        assert!(f.app.state.search.is_empty() && !f.app.state.search_active);
+        assert_eq!(f.app.nav.text(f.app.nav.active()), Some("Artists"));
+        f.send(Message::Sort(SortKey::Duration));
+        f.send(Message::Open(Page::Songs));
+        assert_eq!(f.rows(), "cba");
+    }
+
+    #[test]
+    fn settings_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = || {
+            let path = dir.path().to_owned();
+            let file = cosmic_config::Config::with_custom_path(APP_ID, Config::VERSION, path);
+            let flags = Flags {
+                music_dir: dir.path().to_owned(),
+            };
+            App::new(Core::default(), flags, None, Some(file.unwrap())).0
+        };
+        let mut app = start();
+        for message in [
+            Message::SetVolume(0.2),
+            Message::SetVolume(0.3),
+            Message::ToggleShuffle,
+            Message::CycleRepeat,
+            Message::Sort(SortKey::Title),
+            Message::Sort(SortKey::Title),
+        ] {
+            _ = app.update(message);
+        }
+        // Superseded by the later changes.
+        _ = app.update(Message::SaveSettings(1));
+        assert_eq!(start().config, Config::default());
+        _ = app.update(Message::SaveSettings(app.config_revision));
+        let again = start();
+        assert_eq!(again.config, app.config);
+        assert_eq!(again.state.playback.volume, 0.3);
+        assert!(again.state.playback.shuffle && again.state.sort_descending);
+        assert_eq!(again.state.playback.repeat, RepeatMode::All);
+    }
+
+    #[test]
+    fn shortcuts_leave_typing_alone() {
+        let press = |key: Key, modifiers, status| {
+            let event = Event::Keyboard(keyboard::Event::KeyPressed {
+                key: key.clone(),
+                modified_key: key,
+                physical_key: keyboard::key::Physical::Unidentified(
+                    keyboard::key::NativeCode::Unidentified,
+                ),
+                location: keyboard::Location::Standard,
+                modifiers,
+                text: None,
+                repeat: false,
+            });
+            shortcut(event, status, cosmic::iced::window::Id::unique())
+        };
+        let space = || Key::Character(" ".into());
+        let none = keyboard::Modifiers::empty();
+        assert!(matches!(
+            press(space(), none, event::Status::Ignored),
+            Some(Message::PlayPause)
+        ));
+        assert!(press(space(), none, event::Status::Captured).is_none());
+        let ctrl = keyboard::Modifiers::CTRL;
+        assert!(matches!(
+            press(Key::Named(Named::ArrowRight), ctrl, event::Status::Ignored),
+            Some(Message::Next)
+        ));
     }
 }

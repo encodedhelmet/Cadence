@@ -23,7 +23,7 @@ pub fn library(state: &State) -> Element<'_, Message> {
         ScanStatus::Failed(why) if state.library.is_empty() => view(
             icon("dialog-error-symbolic"),
             fl!("scan-failed-title"),
-            fl!("scan-failed-body", folder = folder, reason = why.as_str()),
+            why.clone(),
             Some((fl!("rescan"), Message::Rescan)),
         ),
         _ if state.library.is_empty() => view(

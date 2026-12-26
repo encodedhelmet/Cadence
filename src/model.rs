@@ -9,6 +9,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+/// Widget IDs of the text inputs that the engine focuses: the search field in the header, and the
+/// name field of a dialog.
+pub const SEARCH_INPUT: &str = "search-input";
+pub const DIALOG_INPUT: &str = "dialog-input";
+
 /// A track is identified by its absolute path.
 pub type TrackId = Arc<Path>;
 pub type PlaylistId = u64;
@@ -144,6 +149,7 @@ pub type TrackIdOrNone = Option<TrackId>;
 
 /// A modal dialog. The `String` is the current text of its name field.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::enum_variant_names)]
 pub enum Dialog {
     /// Create a playlist, then add these tracks to it.
     NewPlaylist(String, Vec<TrackId>),

@@ -15,6 +15,8 @@ pub fn init(requested_languages: &[LanguageIdentifier]) {
     if let Err(why) = localizer().select(requested_languages) {
         eprintln!("error while loading fluent localizations: {why}");
     }
+    // Some fonts show the invisible marks around inserted text as boxes.
+    LANGUAGE_LOADER.set_use_isolating(false);
 }
 
 // Get the `Localizer` to be used for localizing this library.

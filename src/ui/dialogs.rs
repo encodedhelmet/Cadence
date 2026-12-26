@@ -2,7 +2,7 @@
 
 use crate::fl;
 use crate::message::Message;
-use crate::model::{Dialog, PlaylistId, State};
+use crate::model::{DIALOG_INPUT, Dialog, PlaylistId, State};
 use cosmic::{Element, theme, widget};
 
 const MAX_WIDTH: f32 = 420.0;
@@ -54,7 +54,7 @@ fn named<'a>(title: String, confirm: String, text: &'a str) -> widget::Dialog<'a
         .title(title)
         .control(
             widget::text_input(fl!("playlist-name"), text)
-                .id(super::dialog_input_id())
+                .id(widget::Id::new(DIALOG_INPUT))
                 .on_input(Message::DialogText)
                 .on_submit_maybe(valid.then_some(|_| Message::DialogConfirm)),
         )
