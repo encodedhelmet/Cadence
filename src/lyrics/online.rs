@@ -19,7 +19,14 @@ use ureq::http::header::RETRY_AFTER;
 
 const SERVICE: &str = "LRCLIB";
 const ADDRESS: &str = "https://lrclib.net/api";
-const USER_AGENT: &str = "music-player";
+/// The service wants to know the name, version and address of its clients.
+const USER_AGENT: &str = concat!(
+    "Cadence/",
+    env!("CARGO_PKG_VERSION"),
+    " (",
+    env!("CARGO_PKG_REPOSITORY"),
+    ")"
+);
 /// For one request, from start to end.
 const TIMEOUT: Duration = Duration::from_secs(15);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
