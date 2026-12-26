@@ -48,7 +48,7 @@ uninstall:
 # Write the list of crates that the offline Flatpak build downloads
 flatpak-sources:
     mkdir -p target
-    curl -fsSL -o target/flatpak-cargo-generator.py https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/{{ flatpak-generator-rev }}/cargo/flatpak-cargo-generator.py
+    curl -fsSL --retry 5 --retry-all-errors -o target/flatpak-cargo-generator.py https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/{{ flatpak-generator-rev }}/cargo/flatpak-cargo-generator.py
     python3 target/flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources.json
 
 # Build the Flatpak and install it for the current user
