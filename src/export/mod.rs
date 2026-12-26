@@ -4,7 +4,7 @@
 
 mod formats;
 
-pub use formats::{Entry, Format, entries};
+pub use formats::{Entry, Format, entries, write};
 
 use crate::fl;
 use anyhow::Context;
@@ -75,7 +75,7 @@ pub async fn export(
         if let Some(dir) = dir {
             make_relative(&mut entries, &dir);
         }
-        write_file(&path, &formats::write(format, &name, &entries))
+        write_file(&path, &write(format, &name, &entries))
     })
     .await??;
     Ok(Some(exported))
@@ -118,7 +118,7 @@ async fn choose(
     }
 }
 
-fn is_cancelled(why: &file_chooser::Error) -> bool {
+pub fn is_cancelled(why: &file_chooser::Error) -> bool {
     use file_chooser::Error::{Cancelled, Open, Response, Save};
     match why {
         Cancelled => true,
@@ -199,7 +199,7 @@ fn document(path: &Path) -> Option<&str> {
 
 /// Where a chosen file is outside the sandbox. `None` if the document portal does not tell, which
 /// versions before 1.19 cannot.
-async fn real_path(path: &Path) -> Option<PathBuf> {
+pub async fn real_path(path: &Path) -> Option<PathBuf> {
     let Some(id) = document(path) else {
         return Some(path.to_owned());
     };
@@ -215,7 +215,7 @@ async fn real_path(path: &Path) -> Option<PathBuf> {
 }
 
 /// Points the entries to their files from `dir`.
-fn make_relative(entries: &mut [Entry], dir: &Path) {
+pub fn make_relative(entries: &mut [Entry], dir: &Path) {
     let dir = resolve(dir);
     let mut resolved = HashMap::new();
     for entry in entries {

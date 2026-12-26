@@ -100,6 +100,11 @@ pub fn header(state: &State, width: f32) -> Element<'static, Message> {
             fl!("new-playlist"),
             Some(Message::NewPlaylistDialog(Vec::new())),
         ),
+        // Tracks are looked up in the library, so that has to be complete.
+        item(
+            fl!("import-playlist"),
+            (state.scan != crate::model::ScanStatus::Scanning).then_some(Message::ImportPlaylists),
+        ),
         item(
             fl!("rescan"),
             (state.scan != crate::model::ScanStatus::Scanning).then_some(Message::Rescan),

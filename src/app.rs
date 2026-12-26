@@ -2,6 +2,7 @@
 
 use crate::config::Config;
 use crate::export::{self, Exported};
+use crate::import;
 use crate::library::{self, Index, Query};
 use crate::message::Message;
 use crate::model::{
@@ -346,6 +347,8 @@ impl Application for App {
                 }
             }
             Message::PlaylistExported(name, result) => return self.playlist_exported(name, result),
+            Message::ImportPlaylists => return self.import_playlists(),
+            Message::PlaylistsImported(result) => return self.playlists_imported(result),
 
             // Window
             Message::ToggleContext(page) => {
@@ -1036,6 +1039,52 @@ impl App {
         self.toast(text)
     }
 
+    fn import_playlists(&self) -> Task<Message> {
+        let library = self.state.library.keys().cloned().collect();
+        cosmic::task::future(async move {
+            let result = import::import(library).await.map_err(|why| {
+                tracing::error!(error = format!("{why:#}"), "importing playlists");
+                why.to_string()
+            });
+            Message::PlaylistsImported(result)
+        })
+    }
+
+    fn playlists_imported(
+        &mut self,
+        result: Result<Vec<import::Outcome>, String>,
+    ) -> Task<Message> {
+        let outcomes = match result {
+            Ok(outcomes) => outcomes,
+            Err(why) => return self.toast(fl!("toast-import-unavailable", reason = why)),
+        };
+        let mut tasks = Vec::new();
+        let mut first = None;
+        for (file, outcome) in outcomes {
+            let text = match outcome {
+                Ok(imported) => {
+                    let name = playlists::unused_name(&self.state.playlists, &imported.name);
+                    let id = playlists::create(&mut self.state.playlists, &name, imported.tracks);
+                    first = first.or(id);
+                    fl!(
+                        "toast-imported",
+                        name = name,
+                        found = imported.found,
+                        missing = imported.missing,
+                        streams = imported.streams
+                    )
+                }
+                Err(why) => fl!("toast-import-failed", file = file, reason = why),
+            };
+            tasks.push(self.toast(text));
+        }
+        if let Some(id) = first {
+            tasks.push(self.playlists_changed());
+            tasks.push(self.update(Message::Open(Page::Playlist(id))));
+        }
+        Task::batch(tasks)
+    }
+
     fn playlists_changed(&mut self) -> Task<Message> {
         self.rebuild_nav();
         if matches!(self.state.page, Page::Playlist(_)) {
@@ -1359,6 +1408,38 @@ mod tests {
         // Too late, the dialog is gone.
         f.send(Message::DialogExport(options));
         assert_eq!(f.app.state.dialog, None);
+    }
+
+    #[test]
+    fn imported_playlists_are_added() {
+        let mut f = Fixture::new("a");
+        let imported = import::Imported {
+            name: "Mix".into(),
+            tracks: vec![f.id("a").to_path_buf(), f.id("gone").to_path_buf()],
+            found: 1,
+            missing: 1,
+            streams: 0,
+        };
+        let bad = ("b.pls".to_owned(), Err("broken".to_owned()));
+        let good = ("a.pls".to_owned(), Ok(imported));
+        f.send(Message::PlaylistsImported(Ok(vec![bad.clone()])));
+        f.send(Message::PlaylistsImported(Ok(Vec::new())));
+        f.send(Message::PlaylistsImported(Err("no portal".into())));
+        assert!(f.app.state.playlists.is_empty());
+        assert_eq!(f.app.state.page, Page::Songs);
+
+        // The first one opens, and no other is replaced.
+        f.send(Message::PlaylistsImported(Ok(vec![
+            bad,
+            good.clone(),
+            good,
+        ])));
+        let names: Vec<_> = f.app.state.playlists.iter().map(|p| &p.name).collect();
+        assert_eq!(names, ["Mix", "Mix (2)"]);
+        assert_eq!(f.app.state.page, Page::Playlist(1));
+        assert_eq!(f.rows(), "agone");
+        let again = Fixture::start(f.dir.path());
+        assert_eq!(again.state.playlists, f.app.state.playlists);
     }
 
     #[test]

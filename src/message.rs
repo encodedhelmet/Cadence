@@ -4,6 +4,7 @@
 
 use crate::config::Config;
 use crate::export::{self, Exported};
+use crate::import;
 use crate::model::{ContextPage, Page, PlaylistId, SortKey, Track, TrackId};
 use crate::player::PlayerEvent;
 use cosmic::widget::ToastId;
@@ -61,6 +62,9 @@ pub enum Message {
     MoveInPlaylist(PlaylistId, usize, i32),
     /// The playlist's name, and `None` if the user cancelled.
     PlaylistExported(String, Result<Option<Exported>, String>),
+    ImportPlaylists,
+    /// One for each file, or none if the user cancelled.
+    PlaylistsImported(Result<Vec<import::Outcome>, String>),
 
     // Window
     ToggleContext(ContextPage),

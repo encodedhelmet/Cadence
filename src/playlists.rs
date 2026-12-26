@@ -170,6 +170,16 @@ fn clean_name(name: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_owned())
 }
 
+/// The name, with a number added if another playlist has it already.
+pub fn unused_name(playlists: &[Playlist], name: &str) -> String {
+    let name = name.trim();
+    let is_unused = |name: &String| playlists.iter().all(|p| p.name != *name);
+    std::iter::once(name.to_owned())
+        .chain((2u32..).map(|n| format!("{name} ({n})")))
+        .find(is_unused)
+        .unwrap_or_else(|| name.to_owned())
+}
+
 /// Adds a playlist at the end. Returns `None` if the name is blank.
 pub fn create(
     playlists: &mut Vec<Playlist>,
@@ -307,6 +317,15 @@ mod tests {
         assert!(rename(&mut playlists, 1, " New "));
         assert_eq!(playlists[0].name, "New");
         assert!(!rename(&mut playlists, 7, "x"));
+    }
+
+    #[test]
+    fn unused_names() {
+        let mut playlists = sample();
+        assert_eq!(unused_name(&playlists, " Jazz "), "Jazz");
+        assert_eq!(unused_name(&playlists, "Mix"), "Mix (2)");
+        create(&mut playlists, "Mix (2)", Vec::new());
+        assert_eq!(unused_name(&playlists, "Mix"), "Mix (3)");
     }
 
     #[test]

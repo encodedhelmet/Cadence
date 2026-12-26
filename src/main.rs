@@ -4,6 +4,7 @@ mod app;
 mod config;
 mod export;
 mod i18n;
+mod import;
 mod library;
 mod message;
 mod metadata;
