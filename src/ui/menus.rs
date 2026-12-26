@@ -9,7 +9,7 @@ use crate::message::Message;
 use crate::model::{ContextPage, Page, Row, SortKey, State};
 use cosmic::iced::Length;
 use cosmic::widget::menu::{self, Tree};
-use cosmic::widget::{self, RcElementWrapper};
+use cosmic::widget::{self, RcElementWrapper, nav_bar};
 use cosmic::{Element, theme};
 
 pub const WIDTH: u16 = 200;
@@ -17,12 +17,16 @@ pub const WIDTH: u16 = 200;
 pub const NARROW_ROW_WIDTH: u16 = 160;
 const NARROW_HEADER_WIDTH: u16 = 144;
 
-pub fn item(label: String, message: Option<Message>) -> Tree<Message> {
+pub fn item<M: Clone + 'static>(label: String, message: Option<M>) -> Tree<M> {
+    item_button(label, message).into()
+}
+
+fn item_button<M: Clone + 'static>(label: String, message: Option<M>) -> Element<'static, M> {
     let mut button = menu::menu_button(vec![ellipsized(widget::text::body(label)).into()]);
     if let Some(message) = message {
         button = button.on_press(message);
     }
-    Element::from(button).into()
+    button.into()
 }
 
 fn check_item(label: String, checked: bool, message: Option<Message>) -> Tree<Message> {
@@ -240,6 +244,35 @@ pub fn row(state: &State, row: &Row) -> Vec<Tree<Message>> {
         _ => {}
     }
     items
+}
+
+/// The menus of the navigation entries: one for each entry, in the same order.
+///
+/// Every entry has its own, which names its playlist, so it does not matter which entry the
+/// application believes was clicked, nor whether the list has changed since.
+pub fn navigation(nav: &nav_bar::Model) -> Vec<Tree<cosmic::Action<Message>>> {
+    // Never shown. The widgets of all these menus keep their state in one list, by position, and
+    // an open menu keeps its positions when a playlist is added. They have to be of one kind, or
+    // it would find the state of another kind of widget there and panic.
+    let menu = |children| {
+        let button = item_button(String::new(), None);
+        Tree::with_children(RcElementWrapper::new(button), children)
+    };
+    let action = |label, message| item(label, Some(cosmic::Action::App(message)));
+    let menus = nav
+        .iter()
+        .map(|entry| {
+            let items = match nav.data(entry) {
+                Some(Page::Playlist(id)) => vec![
+                    action(fl!("rename"), Message::RenamePlaylistDialog(*id)),
+                    action(fl!("delete"), Message::DeletePlaylistDialog(*id)),
+                ],
+                _ => Vec::new(),
+            };
+            menu(items)
+        })
+        .collect();
+    vec![menu(menus)]
 }
 
 /// Wrap a row so that a right click opens the same menu as its button.
