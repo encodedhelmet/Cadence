@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora:45
+    steps:
+      - name: Install build dependencies
+        run: >-
+          dnf install -y git just cargo clippy rustfmt gcc desktop-file-utils libappstream-glib
+          gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-good
+          libxkbcommon-devel wayland-devel
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: just check
+      - run: just test --locked
+      - name: Validate the desktop entry and metadata
+        run: |
+          desktop-file-validate target/xdgen/app.desktop
+          appstream-util validate-relax --nonet target/xdgen/app.metainfo.xml
