@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::config::Config;
+use crate::export::{self, Exported};
 use crate::library::{self, Index, Query};
 use crate::message::Message;
 use crate::model::{
@@ -307,11 +308,19 @@ impl Application for App {
             Message::DeletePlaylistDialog(id) => {
                 self.state.dialog = Some(Dialog::DeletePlaylist(id));
             }
+            Message::ExportPlaylistDialog(id) => {
+                self.state.dialog = Some(Dialog::ExportPlaylist(id, export::Options::default()));
+            }
             Message::DialogText(text) => {
                 if let Some(Dialog::NewPlaylist(name, _) | Dialog::RenamePlaylist(_, name)) =
                     &mut self.state.dialog
                 {
                     *name = text;
+                }
+            }
+            Message::DialogExport(chosen) => {
+                if let Some(Dialog::ExportPlaylist(_, options)) = &mut self.state.dialog {
+                    *options = chosen;
                 }
             }
             Message::DialogConfirm => return self.confirm_dialog(),
@@ -336,6 +345,7 @@ impl Application for App {
                     return self.playlists_changed();
                 }
             }
+            Message::PlaylistExported(name, result) => return self.playlist_exported(name, result),
 
             // Window
             Message::ToggleContext(page) => {
@@ -987,9 +997,43 @@ impl App {
                 };
                 return Task::batch([save, leave]);
             }
+            Some(Dialog::ExportPlaylist(id, options)) => return self.export_playlist(id, options),
             None => (),
         }
         Task::none()
+    }
+
+    fn export_playlist(&self, id: u64, options: export::Options) -> Task<Message> {
+        let Some(playlist) = self.state.playlists.iter().find(|p| p.id == id) else {
+            return Task::none();
+        };
+        let name = playlist.name.clone();
+        let entries = export::entries(playlist, &self.state.library);
+        let music_dir = self.state.music_dir.clone();
+        cosmic::task::future(async move {
+            let result = export::export(name.clone(), entries, options, music_dir).await;
+            let result = result.map_err(|why| {
+                tracing::error!(error = format!("{why:#}"), "exporting a playlist");
+                why.to_string()
+            });
+            Message::PlaylistExported(name, result)
+        })
+    }
+
+    fn playlist_exported(
+        &mut self,
+        name: String,
+        result: Result<Option<Exported>, String>,
+    ) -> Task<Message> {
+        let text = match result {
+            Ok(None) => return Task::none(),
+            Ok(Some(exported)) if exported.absolute_instead => {
+                fl!("toast-exported-absolute", name = name, file = exported.file)
+            }
+            Ok(Some(exported)) => fl!("toast-exported", name = name, file = exported.file),
+            Err(why) => fl!("toast-export-failed", name = name, reason = why),
+        };
+        self.toast(text)
     }
 
     fn playlists_changed(&mut self) -> Task<Message> {
@@ -1294,6 +1338,27 @@ mod tests {
         f.send(Message::DialogConfirm);
         assert_eq!(f.app.state.page, Page::Songs);
         assert!(f.app.state.playlists.is_empty());
+    }
+
+    #[test]
+    fn export_dialog_keeps_its_options() {
+        let mut f = Fixture::new("a");
+        f.send(Message::NewPlaylistDialog(vec![f.id("a")]));
+        f.send(Message::DialogText("Mix".into()));
+        f.send(Message::DialogConfirm);
+        let id = f.app.state.playlists[0].id;
+        f.send(Message::ExportPlaylistDialog(id));
+        let options = export::Options {
+            format: export::Format::Wpl,
+            relative: false,
+        };
+        f.send(Message::DialogExport(options));
+        let dialog = Some(Dialog::ExportPlaylist(id, options));
+        assert_eq!(f.app.state.dialog, dialog);
+        f.send(Message::DialogCancel);
+        // Too late, the dialog is gone.
+        f.send(Message::DialogExport(options));
+        assert_eq!(f.app.state.dialog, None);
     }
 
     #[test]

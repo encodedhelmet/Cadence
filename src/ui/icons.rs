@@ -8,6 +8,7 @@ use cosmic::widget::icon;
 pub const ALBUM: &str = "media-optical-symbolic";
 pub const ARTIST: &str = "system-users-symbolic";
 pub const DELETE: &str = "edit-delete-symbolic";
+pub const EXPORT: &str = "document-save-as-symbolic";
 pub const MENU: &str = "open-menu-symbolic";
 pub const MORE: &str = "view-more-symbolic";
 pub const NEXT: &str = "media-skip-forward-symbolic";

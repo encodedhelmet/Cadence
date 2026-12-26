@@ -5,6 +5,7 @@ A music player for the [COSMIC](https://system76.com/cosmic) desktop, written in
 - Browse by song, album or artist, and search
 - See each track's metadata: title, artist, album, length, genre, year, track number, codec, bitrate and more
 - Create playlists, and reorder, shuffle or repeat them
+- Export playlists as M3U8, M3U, PLS, XSPF or WPL files for other players
 - Play any format that your GStreamer plugins support, including FLAC, MP3, Opus, Vorbis, AAC and WAV
 
 Cadence never changes your music files.

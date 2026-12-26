@@ -2,6 +2,7 @@
 
 mod app;
 mod config;
+mod export;
 mod i18n;
 mod library;
 mod message;

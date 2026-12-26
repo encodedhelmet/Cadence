@@ -144,11 +144,22 @@ fn heading(state: &State, columns: Columns, short: bool) -> Option<Element<'_, M
             }
         }
         Page::Playlist(id) => {
+            let playlist = state.playlists.iter().find(|playlist| playlist.id == *id);
             actions.push(
                 icon_button(
                     icons::RENAME,
                     fl!("rename-playlist"),
                     Some(Message::RenamePlaylistDialog(*id)),
+                )
+                .into(),
+            );
+            // The rows may be empty because of a search, which does not matter here.
+            let exportable = playlist.is_some_and(|playlist| !playlist.tracks.is_empty());
+            actions.push(
+                icon_button(
+                    icons::EXPORT,
+                    fl!("export-playlist"),
+                    exportable.then_some(Message::ExportPlaylistDialog(*id)),
                 )
                 .into(),
             );
@@ -160,10 +171,7 @@ fn heading(state: &State, columns: Columns, short: bool) -> Option<Element<'_, M
                 )
                 .into(),
             );
-            state
-                .playlists
-                .iter()
-                .find(|playlist| playlist.id == *id)
+            playlist
                 .map(|playlist| playlist.name.clone())
                 .unwrap_or_default()
         }

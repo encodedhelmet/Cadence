@@ -3,6 +3,7 @@
 //! The contract between the interface, which emits these, and `app.rs`, which handles them.
 
 use crate::config::Config;
+use crate::export::{self, Exported};
 use crate::model::{ContextPage, Page, PlaylistId, SortKey, Track, TrackId};
 use crate::player::PlayerEvent;
 use cosmic::widget::ToastId;
@@ -48,7 +49,9 @@ pub enum Message {
     NewPlaylistDialog(Vec<TrackId>),
     RenamePlaylistDialog(PlaylistId),
     DeletePlaylistDialog(PlaylistId),
+    ExportPlaylistDialog(PlaylistId),
     DialogText(String),
+    DialogExport(export::Options),
     DialogConfirm,
     DialogCancel,
     AddToPlaylist(PlaylistId, TrackId),
@@ -56,6 +59,8 @@ pub enum Message {
     RemoveFromPlaylist(PlaylistId, usize),
     /// Playlist, `Row::position`, and the offset to move by.
     MoveInPlaylist(PlaylistId, usize, i32),
+    /// The playlist's name, and `None` if the user cancelled.
+    PlaylistExported(String, Result<Option<Exported>, String>),
 
     // Window
     ToggleContext(ContextPage),

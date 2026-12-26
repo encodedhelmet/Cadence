@@ -2,6 +2,7 @@
 
 //! Plain data shared by the engine and the interface.
 
+use crate::export;
 use cosmic::widget::image;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -147,7 +148,7 @@ pub enum ContextPage {
 }
 pub type TrackIdOrNone = Option<TrackId>;
 
-/// A modal dialog. The `String` is the current text of its name field.
+/// A modal dialog. A `String` is the current text of its name field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(clippy::enum_variant_names)]
 pub enum Dialog {
@@ -155,6 +156,7 @@ pub enum Dialog {
     NewPlaylist(String, Vec<TrackId>),
     RenamePlaylist(PlaylistId, String),
     DeletePlaylist(PlaylistId),
+    ExportPlaylist(PlaylistId, export::Options),
 }
 
 /// One row of the visible track list.
