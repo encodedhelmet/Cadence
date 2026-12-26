@@ -1,3 +1,11 @@
+cadence (0.1.5-1) unstable; urgency=medium
+
+  * Show lyrics in time with the music, by word where they have times for words
+  * Look up lyrics online at LRCLIB, which can be turned off in the settings
+  * Seek to the exact position
+
+ -- encodedhelmet <encodedhelmet@users.noreply.github.com>  Sat, 26 Dec 2026 18:08:59 +0000
+
 cadence (0.1.4-1) unstable; urgency=medium
 
   * Rename and delete playlists from a right-click menu in the sidebar

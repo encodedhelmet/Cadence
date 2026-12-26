@@ -1,7 +1,7 @@
 %global appid com.github.encodedhelmet.Cadence
 
 Name:           cadence
-Version:        0.1.4
+Version:        0.1.5
 Release:        1%{?dist}
 Summary:        Music player for the COSMIC desktop
 
@@ -75,6 +75,11 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{appid}.metai
 %{_metainfodir}/%{appid}.metainfo.xml
 
 %changelog
+* Sat Dec 26 2026 encodedhelmet - 0.1.5-1
+- Show lyrics in time with the music, by word where they have times for words
+- Look up lyrics online at LRCLIB, which can be turned off in the settings
+- Seek to the exact position
+
 * Sat Dec 26 2026 encodedhelmet - 0.1.4-1
 - Rename and delete playlists from a right-click menu in the sidebar
 - Fix the playlist submenu not opening on hover
