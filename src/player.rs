@@ -97,9 +97,9 @@ impl Player {
     /// Plays to the default audio device, or to `sink`.
     pub fn new(sink: Option<gst::Element>) -> anyhow::Result<Self> {
         gst::init().context("starting GStreamer")?;
-        let playbin = gst::ElementFactory::make("playbin3")
+        // Not playbin3: as of GStreamer 1.28 it sometimes never starts a track on a busy system.
+        let playbin = gst::ElementFactory::make("playbin")
             .build()
-            .or_else(|_| gst::ElementFactory::make("playbin").build())
             .context("creating the player")?;
         // Neither video nor subtitles nor visualizations.
         playbin.set_property_from_str("flags", "audio+soft-volume");
