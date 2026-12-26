@@ -47,6 +47,13 @@ pub fn header_end(state: &State) -> Vec<Element<'_, Message>> {
     header::end(state)
 }
 
+/// The menus that a right click opens in the navigation bar.
+pub fn nav_context_menu(
+    nav: &widget::nav_bar::Model,
+) -> Vec<widget::menu::Tree<cosmic::Action<Message>>> {
+    menus::navigation(nav)
+}
+
 pub fn dialog(state: &State) -> Option<Element<'_, Message>> {
     dialogs::view(state)
 }
