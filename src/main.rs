@@ -7,6 +7,8 @@ mod export;
 mod i18n;
 mod import;
 mod library;
+// Until `load` finds any, nothing makes a `Source`.
+#[allow(dead_code)]
 mod lyrics;
 mod message;
 mod metadata;

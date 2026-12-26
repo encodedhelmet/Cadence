@@ -4,6 +4,7 @@
 
 use crate::covers::Covers;
 use crate::export;
+use crate::lyrics;
 use cosmic::widget::image;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -146,6 +147,7 @@ pub enum ContextPage {
     #[default]
     About,
     TrackDetails(TrackIdOrNone),
+    Settings,
 }
 pub type TrackIdOrNone = Option<TrackId>;
 
@@ -208,6 +210,29 @@ pub struct Playback {
     pub art: Option<image::Handle>,
 }
 
+/// The lyrics of the current track.
+#[derive(Debug, Default)]
+pub struct Lyrics {
+    /// Whether they are shown, in place of the page.
+    pub open: bool,
+    /// Whether to look online too.
+    pub online: bool,
+    /// Whether the current line is kept in view.
+    pub following: bool,
+    /// The track that `status` is about.
+    pub track: Option<TrackId>,
+    pub status: LyricsStatus,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub enum LyricsStatus {
+    #[default]
+    Loading,
+    Missing,
+    Failed(String),
+    Ready(lyrics::Lyrics),
+}
+
 /// All that the views read. The engine keeps it current; views never change it.
 #[derive(Debug, Default)]
 pub struct State {
@@ -226,6 +251,7 @@ pub struct State {
     pub sort: SortKey,
     pub sort_descending: bool,
     pub playback: Playback,
+    pub lyrics: Lyrics,
     pub covers: Covers,
     pub dialog: Option<Dialog>,
     pub context_page: ContextPage,

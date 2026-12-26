@@ -6,12 +6,16 @@ mod artwork;
 mod browse;
 mod details;
 mod dialogs;
+mod follow;
 mod format;
 mod header;
 mod icons;
+mod lyric_timing;
+mod lyrics;
 mod menus;
 mod now_playing;
 mod placeholder;
+mod settings;
 mod tracks;
 mod virtual_list;
 
@@ -25,9 +29,12 @@ use cosmic::{Element, Renderer, Theme, theme};
 /// The size of the largest cover of the current track.
 pub const LARGEST_COVER: f32 = details::COVER_SIZE;
 
+pub use lyric_timing::cues as lyrics_cues;
+
 /// The main content area.
 pub fn content(state: &State) -> Element<'_, Message> {
     match state.page {
+        _ if state.lyrics.open => lyrics::view(state),
         Page::Albums => browse::albums(state),
         Page::Artists => browse::artists(state),
         _ => tracks::view(state),
@@ -71,6 +78,9 @@ pub fn context_drawer<'a>(
         ContextPage::TrackDetails(id) => {
             widget::context_drawer(details::view(state, id.as_ref()), close)
                 .title(crate::fl!("track-details"))
+        }
+        ContextPage::Settings => {
+            widget::context_drawer(settings::view(state), close).title(crate::fl!("settings"))
         }
     }
 }

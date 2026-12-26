@@ -86,11 +86,11 @@ fn no_results(state: &State) -> Element<'_, Message> {
     )
 }
 
-fn icon<'a>(name: &'static str) -> Element<'a, Message> {
+pub fn icon<'a>(name: &'static str) -> Element<'a, Message> {
     widget::icon::from_name(name).size(64).into()
 }
 
-fn view<'a>(
+pub fn view<'a>(
     graphic: Element<'a, Message>,
     title: String,
     body: String,

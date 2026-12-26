@@ -7,17 +7,17 @@ use crate::import;
 use crate::library::{self, Index, Query};
 use crate::message::Message;
 use crate::model::{
-    AlbumRow, DIALOG_INPUT, Dialog, Page, PlayStatus, RepeatMode, Row, SEARCH_INPUT, ScanStatus,
-    SortKey, State, Track, TrackId,
+    AlbumRow, DIALOG_INPUT, Dialog, LyricsStatus, Page, PlayStatus, RepeatMode, Row, SEARCH_INPUT,
+    ScanStatus, SortKey, State, Track, TrackId,
 };
 use crate::player::{Player, PlayerEvent, PlayerEventKind};
 use crate::playlists::{self, Store};
 use crate::queue::{Queue, Removed};
-use crate::{fl, ui};
+use crate::{fl, lyrics, ui};
 use cosmic::app::{Core, CosmicFlags, Task};
 use cosmic::cosmic_config::{self, CosmicConfigEntry};
 use cosmic::iced::keyboard::{self, Key, key::Named};
-use cosmic::iced::{Event, Subscription, event, window};
+use cosmic::iced::{Event, Subscription, event, task, window};
 use cosmic::widget::{self, ContextDrawer, Toast, Toasts, about::About, icon, menu, nav_bar};
 use cosmic::{Application, ApplicationExt, Element};
 use std::ops::Range;
@@ -68,6 +68,13 @@ pub struct App {
     /// What the current page's list shows of its rows or albums.
     in_view: Range<usize>,
     scale: f32,
+
+    /// Counts requests for lyrics.
+    lyrics_request: u64,
+    /// The search under way, which ends when this is dropped.
+    lyrics_search: Option<task::Handle>,
+    /// When another line or word of the shown lyrics is current.
+    lyrics_cues: Arc<[Duration]>,
 
     store: Option<Store>,
     config_file: Option<cosmic_config::Config>,
@@ -157,6 +164,8 @@ impl Application for App {
     fn on_escape(&mut self) -> Task<Message> {
         if self.state.dialog.is_some() {
             self.state.dialog = None;
+        } else if self.state.lyrics.open {
+            self.close_lyrics();
         } else if self.state.search_active {
             self.close_search();
             self.refresh();
@@ -169,6 +178,7 @@ impl Application for App {
         if self.state.dialog.is_some() {
             return Task::none();
         }
+        self.close_lyrics();
         self.state.search_active = true;
         focus(SEARCH_INPUT)
     }
@@ -198,7 +208,12 @@ impl Application for App {
         if let Some(player) = &self.player {
             subscriptions.push(player.events().map(Message::Player));
             if self.state.playback.status == PlayStatus::Playing {
-                subscriptions.push(player.ticks().map(Message::Tick));
+                let cues = if self.state.lyrics.open {
+                    self.lyrics_cues.clone()
+                } else {
+                    Arc::default()
+                };
+                subscriptions.push(player.ticks(cues).map(Message::Tick));
             }
         }
         Subscription::batch(subscriptions)
@@ -207,7 +222,9 @@ impl Application for App {
     fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.handle(message);
         // Whatever happened may have changed which rows are in view.
-        Task::batch([task, self.load_covers()])
+        let covers = self.load_covers();
+        // So may the track have.
+        Task::batch([task, covers, self.load_lyrics()])
     }
 }
 
@@ -240,6 +257,10 @@ impl App {
                 if let Some(position) = self.seek_target.take() {
                     self.seek(position);
                 }
+            }
+            Message::SeekTo(position) => {
+                self.state.lyrics.following = true;
+                self.seek(position);
             }
             Message::SetVolume(volume) => {
                 if volume.is_finite() {
@@ -292,6 +313,7 @@ impl App {
                     _ => (self.config.sort, self.config.sort_descending),
                 };
                 self.state.page = page;
+                self.close_lyrics();
                 self.close_search();
                 self.refresh();
                 self.activate_nav();
@@ -305,6 +327,7 @@ impl App {
                 }
             }
             Message::Search(text) => {
+                self.close_lyrics();
                 self.state.search = text;
                 self.refresh();
             }
@@ -316,6 +339,22 @@ impl App {
             }
 
             Message::Scrolled(rows) => self.in_view = rows,
+
+            // Lyrics
+            Message::ToggleLyrics if self.state.lyrics.open => self.close_lyrics(),
+            Message::ToggleLyrics => {
+                self.state.lyrics.open = true;
+                self.state.lyrics.following = true;
+                // They may be there by now.
+                self.forget_lyrics_unless_found();
+            }
+            Message::RetryLyrics => self.forget_lyrics_unless_found(),
+            Message::LyricsScrolled => self.state.lyrics.following = false,
+            Message::FollowLyrics => self.state.lyrics.following = true,
+            Message::SetLyricsOnline(online) => {
+                self.set_lyrics_online(online);
+                return self.settings_changed();
+            }
 
             // Playlists
             Message::NewPlaylistDialog(tracks) => {
@@ -405,6 +444,7 @@ impl App {
                 }
             }
             Message::CoversLoaded(loaded) => self.state.covers.finish(loaded),
+            Message::LyricsLoaded(request, result) => self.lyrics_loaded(request, result),
             Message::Player(event) => return self.player_event(event),
             Message::Tick(position) => {
                 if !position.is_zero() {
@@ -470,6 +510,9 @@ impl App {
             seek_target: None,
             in_view: 0..0,
             scale: 1.0,
+            lyrics_request: 0,
+            lyrics_search: None,
+            lyrics_cues: Arc::default(),
             store,
             config_file,
             config,
@@ -1039,6 +1082,75 @@ impl App {
     }
 }
 
+/// Lyrics
+impl App {
+    fn close_lyrics(&mut self) {
+        self.state.lyrics.open = false;
+        // Without the view, there is no need for an answer.
+        if self.lyrics_search.take().is_some() {
+            self.state.lyrics.track = None;
+        }
+    }
+
+    /// Makes `load_lyrics` look again, unless there are some already.
+    fn forget_lyrics_unless_found(&mut self) {
+        if !matches!(self.state.lyrics.status, LyricsStatus::Ready(_)) {
+            self.state.lyrics.track = None;
+        }
+    }
+
+    fn set_lyrics_online(&mut self, online: bool) {
+        if self.state.lyrics.online != online {
+            self.state.lyrics.online = online;
+            self.forget_lyrics_unless_found();
+        }
+    }
+
+    /// Starts to look for the lyrics of the current track if they are to be shown.
+    fn load_lyrics(&mut self) -> Task<Message> {
+        let lyrics = &mut self.state.lyrics;
+        let current = self.state.playback.current.as_ref();
+        if !lyrics.open || lyrics.track.as_ref() == current.map(|track| &track.id) {
+            return Task::none();
+        }
+        lyrics.track = current.map(|track| track.id.clone());
+        lyrics.status = LyricsStatus::Loading;
+        lyrics.following = true;
+        self.lyrics_cues = Arc::default();
+        self.lyrics_search = None;
+        // Answers to earlier requests no longer count.
+        self.lyrics_request += 1;
+        let Some(track) = current.cloned() else {
+            return Task::none();
+        };
+        let (request, online) = (self.lyrics_request, lyrics.online);
+        let (task, search) = cosmic::task::future(async move {
+            Message::LyricsLoaded(request, lyrics::load(&track, online).await)
+        })
+        .abortable();
+        self.lyrics_search = Some(search.abort_on_drop());
+        task
+    }
+
+    fn lyrics_loaded(&mut self, request: u64, result: Result<Option<lyrics::Lyrics>, String>) {
+        // Without a search under way, the view was closed since.
+        if request != self.lyrics_request || self.lyrics_search.take().is_none() {
+            return;
+        }
+        self.state.lyrics.status = match result {
+            Ok(Some(lyrics)) => {
+                self.lyrics_cues = ui::lyrics_cues(&lyrics).into();
+                LyricsStatus::Ready(lyrics)
+            }
+            Ok(None) => LyricsStatus::Missing,
+            Err(why) => {
+                tracing::warn!(%why, "looking for lyrics");
+                LyricsStatus::Failed(why)
+            }
+        };
+    }
+}
+
 /// Playlists
 impl App {
     fn playlist_name(&self, id: u64) -> String {
@@ -1197,6 +1309,7 @@ impl App {
             self.state.sort_descending = self.config.sort_descending;
         }
         self.apply_volume();
+        self.set_lyrics_online(self.config.lyrics_online);
         self.set_shuffle(self.config.shuffle);
     }
 
@@ -1205,6 +1318,7 @@ impl App {
         self.config.volume = self.state.playback.volume;
         self.config.shuffle = self.state.playback.shuffle;
         self.config.repeat = self.state.playback.repeat;
+        self.config.lyrics_online = self.state.lyrics.online;
         if !matches!(self.state.page, Page::Album(..) | Page::Artist(_)) {
             self.config.sort = self.state.sort;
             self.config.sort_descending = self.state.sort_descending;
@@ -1461,6 +1575,92 @@ mod tests {
     }
 
     #[test]
+    fn lyrics_load_only_while_open() {
+        let mut f = Fixture::new("abc");
+        let found = |text: &str| {
+            let line = lyrics::Line {
+                text: text.into(),
+                time: Some(Duration::from_secs(1)..Duration::from_secs(2)),
+                words: Vec::new(),
+            };
+            let source = lyrics::Source::Local;
+            let lines = vec![line];
+            LyricsStatus::Ready(lyrics::Lyrics { source, lines })
+        };
+        let answer = |f: &mut Fixture, request, text| {
+            let LyricsStatus::Ready(lyrics) = found(text) else {
+                unreachable!()
+            };
+            f.send(Message::LyricsLoaded(request, Ok(Some(lyrics))));
+        };
+        f.send(Message::PlayRow(0));
+        assert_eq!(f.app.lyrics_request, 0);
+        f.send(Message::ToggleLyrics);
+        assert_eq!(f.app.lyrics_request, 1);
+        assert_eq!(f.app.state.lyrics.track, Some(f.id("a")));
+
+        // Too late, another track is playing.
+        f.send(Message::Next);
+        assert_eq!(f.app.lyrics_request, 2);
+        answer(&mut f, 1, "a");
+        assert_eq!(f.app.state.lyrics.status, LyricsStatus::Loading);
+        answer(&mut f, 2, "b");
+        assert_eq!(f.app.state.lyrics.status, found("b"));
+        assert_eq!(f.app.lyrics_cues.first(), Some(&Duration::from_secs(1)));
+
+        // Known lyrics are kept while closed, but none are looked up.
+        f.send(Message::ToggleLyrics);
+        f.send(Message::ToggleLyrics);
+        assert_eq!(f.app.lyrics_request, 2);
+        f.send(Message::ToggleLyrics);
+        f.send(Message::Next);
+        assert_eq!(f.app.lyrics_request, 2);
+        f.send(Message::ToggleLyrics);
+        assert_eq!(f.app.lyrics_request, 3);
+        assert!(f.app.lyrics_cues.is_empty());
+
+        // Closing ends the search.
+        f.send(Message::Open(Page::Songs));
+        assert!(!f.app.state.lyrics.open && f.app.lyrics_search.is_none());
+        answer(&mut f, 3, "c");
+        assert_eq!(f.app.state.lyrics.status, LyricsStatus::Loading);
+        f.send(Message::ToggleLyrics);
+        assert_eq!(f.app.lyrics_request, 4);
+
+        f.send(Message::LyricsLoaded(4, Err("offline".into())));
+        f.send(Message::RetryLyrics);
+        assert_eq!(f.app.lyrics_request, 5);
+        f.send(Message::LyricsLoaded(5, Ok(None)));
+        assert_eq!(f.app.state.lyrics.status, LyricsStatus::Missing);
+        f.send(Message::SetLyricsOnline(false));
+        assert_eq!(f.app.lyrics_request, 6);
+        f.send(Message::ClearQueue);
+        assert_eq!(f.app.state.lyrics.track, None);
+        answer(&mut f, 6, "c");
+        assert_eq!(f.app.state.lyrics.status, LyricsStatus::Loading);
+    }
+
+    #[test]
+    fn scrolling_lyrics_stops_following() {
+        let mut f = Fixture::new("ab");
+        f.send(Message::PlayRow(0));
+        f.send(Message::ToggleLyrics);
+        assert!(f.app.state.lyrics.following);
+        for resume in [
+            Message::FollowLyrics,
+            Message::SeekTo(Duration::from_secs(1)),
+            Message::Next,
+        ] {
+            f.send(Message::LyricsScrolled);
+            assert!(!f.app.state.lyrics.following);
+            f.send(resume);
+            assert!(f.app.state.lyrics.following);
+        }
+        _ = f.app.on_search();
+        assert!(f.app.state.search_active && !f.app.state.lyrics.open);
+    }
+
+    #[test]
     fn stale_events_are_ignored() {
         let mut f = Fixture::new("ab");
         f.send(Message::PlayRow(0));
@@ -1625,6 +1825,7 @@ mod tests {
             Message::SetVolume(0.3),
             Message::ToggleShuffle,
             Message::CycleRepeat,
+            Message::SetLyricsOnline(false),
             Message::Sort(SortKey::Title),
             Message::Sort(SortKey::Title),
         ] {
@@ -1639,6 +1840,7 @@ mod tests {
         assert_eq!(again.state.playback.volume, 0.3);
         assert!(again.state.playback.shuffle && again.state.sort_descending);
         assert_eq!(again.state.playback.repeat, RepeatMode::All);
+        assert!(!again.state.lyrics.online);
     }
 
     #[test]

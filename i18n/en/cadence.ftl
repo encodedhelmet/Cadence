@@ -41,6 +41,7 @@ library = Library
 sort = Sort
 ascending = Ascending
 descending = Descending
+settings = Settings
 about = About Cadence
 rescan = Scan for music
 scanning = Scanning for music
@@ -74,6 +75,24 @@ shuffle-off = Shuffle: off
 repeat-off = Repeat: off
 repeat-all = Repeat: all tracks
 repeat-one = Repeat: this track
+
+# Lyrics
+lyrics = Lyrics
+lyrics-close = Close lyrics
+lyrics-from = From { $service }
+lyrics-untimed = Not timed to the music
+lyrics-follow = Follow the music
+lyrics-break = Instrumental
+lyrics-loading = Looking for lyrics
+lyrics-missing-title = No lyrics found
+lyrics-missing-body = There are none for “{ $title }” in your music folder or online.
+lyrics-missing-offline = There are none for “{ $title }” in your music folder. Looking online is turned off.
+lyrics-failed-title = Could not get the lyrics
+lyrics-retry = Try again
+lyrics-idle-body = Play a track to see its lyrics.
+lyrics-instrumental-body = “{ $title }” has no words.
+lyrics-online = Look up lyrics online
+lyrics-online-description = If your music folder has no lyrics for a song, its title, artist, album and length are sent to the lyrics service when you open them.
 
 # Track details
 track-details = Track details
