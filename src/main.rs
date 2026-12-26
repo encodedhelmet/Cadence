@@ -7,6 +7,7 @@ mod export;
 mod i18n;
 mod import;
 mod library;
+mod lyrics;
 mod message;
 mod metadata;
 mod model;
