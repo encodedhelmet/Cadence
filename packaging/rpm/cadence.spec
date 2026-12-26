@@ -1,7 +1,7 @@
 %global appid com.github.encodedhelmet.Cadence
 
 Name:           cadence
-Version:        0.1.2
+Version:        0.1.3
 Release:        1%{?dist}
 Summary:        Music player for the COSMIC desktop
 
@@ -75,6 +75,10 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{appid}.metai
 %{_metainfodir}/%{appid}.metainfo.xml
 
 %changelog
+* Sat Dec 26 2026 encodedhelmet - 0.1.3-1
+- Show covers beside songs and albums
+- Separate singles from albums
+
 * Sat Dec 26 2026 encodedhelmet - 0.1.2-1
 - Export and import playlists
 

@@ -178,12 +178,16 @@ pub struct AlbumEntry {
     pub artist: Option<String>,
     pub year: Option<u32>,
     pub track_count: usize,
+    /// The only track of its release, going by its tags.
+    pub single: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArtistEntry {
     pub artist: String,
+    /// Without singles.
     pub album_count: usize,
+    pub single_count: usize,
     pub track_count: usize,
 }
 
@@ -214,7 +218,7 @@ pub struct State {
     pub page: Page,
     /// Tracks of the current page, filtered by `search` and sorted. Empty on Albums and Artists.
     pub rows: Vec<Row>,
-    /// Filtered by `search` too.
+    /// Filtered by `search` too. Singles come after the others.
     pub albums: Vec<AlbumEntry>,
     pub artists: Vec<ArtistEntry>,
     pub search: String,
@@ -225,4 +229,81 @@ pub struct State {
     pub covers: Covers,
     pub dialog: Option<Dialog>,
     pub context_page: ContextPage,
+}
+
+/// One row of the Albums page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlbumRow {
+    AlbumsHeading,
+    SinglesHeading,
+    /// Index into `State::albums`.
+    Entry(usize),
+}
+
+impl State {
+    /// The rows of the Albums page. There are only headings if there are singles.
+    pub fn album_rows(&self) -> AlbumRows {
+        AlbumRows {
+            albums: self.albums.partition_point(|entry| !entry.single),
+            len: self.albums.len(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct AlbumRows {
+    /// How many entries are not singles.
+    pub albums: usize,
+    len: usize,
+}
+
+impl AlbumRows {
+    pub fn singles(self) -> usize {
+        self.len - self.albums
+    }
+
+    fn headings(self) -> usize {
+        usize::from(self.singles() > 0) + usize::from(self.singles() > 0 && self.albums > 0)
+    }
+
+    pub fn len(self) -> usize {
+        self.len + self.headings()
+    }
+
+    pub fn get(self, row: usize) -> AlbumRow {
+        // Where the heading of the singles is, below that of the albums if there is one.
+        let singles = self.albums + self.headings().saturating_sub(1);
+        if self.singles() == 0 {
+            AlbumRow::Entry(row)
+        } else if row == singles {
+            AlbumRow::SinglesHeading
+        } else if row == 0 {
+            AlbumRow::AlbumsHeading
+        } else if row < singles {
+            AlbumRow::Entry(row - 1)
+        } else {
+            AlbumRow::Entry(row - self.headings())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn album_rows_have_headings_if_there_are_singles() {
+        use AlbumRow::{AlbumsHeading, Entry, SinglesHeading};
+        let rows = |albums, len| {
+            let rows = AlbumRows { albums, len };
+            (0..rows.len()).map(|i| rows.get(i)).collect::<Vec<_>>()
+        };
+        assert_eq!(rows(0, 0), []);
+        assert_eq!(rows(2, 2), [Entry(0), Entry(1)]);
+        assert_eq!(rows(0, 2), [SinglesHeading, Entry(0), Entry(1)]);
+        assert_eq!(
+            rows(2, 3),
+            [AlbumsHeading, Entry(0), Entry(1), SinglesHeading, Entry(2)]
+        );
+    }
 }
