@@ -15,17 +15,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  flatpak-sources:
+    name: Flatpak sources
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the generator's dependencies
+        run: sudo apt-get update && sudo apt-get install -y just python3-aiohttp python3-tomlkit
+      - run: just flatpak-sources
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flatpak-sources
+          path: packaging/flatpak/cargo-sources.json
+          if-no-files-found: error
+          retention-days: 1
+
   flatpak:
     name: Flatpak
+    needs: flatpak-sources
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
       options: --privileged
     steps:
       - uses: actions/checkout@v7
-      - name: Install the source generator's dependencies
-        run: dnf install -y just python3-aiohttp python3-tomlkit
-      - run: just flatpak-sources
+      - uses: actions/download-artifact@v8
+        with:
+          name: flatpak-sources
+          path: packaging/flatpak
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           manifest-path: packaging/flatpak/com.github.encodedhelmet.Cadence.json
@@ -34,13 +51,10 @@ jobs:
           cache-key: flatpak-${{ hashFiles('Cargo.lock', 'packaging/flatpak/*.json') }}
 
   rpm:
-    name: RPM (Fedora ${{ matrix.fedora }})
+    name: RPM
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        fedora: [44, 45]
-    container: registry.fedoraproject.org/fedora:${{ matrix.fedora }}
+    # The oldest supported Fedora, so that the one package also installs on newer ones.
+    container: registry.fedoraproject.org/fedora:44
     steps:
       - name: Install packaging tools
         run: dnf install -y git just cargo rpm-build dnf5-plugins
@@ -51,12 +65,13 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           just rpm
+          mv target/rpmbuild/RPMS/x86_64/cadence-[0-9]*.rpm .
       - name: Check that the package installs
-        run: dnf install -y $(find target/rpmbuild/RPMS -name 'cadence-0*.rpm')
+        run: dnf install -y ./cadence-*.rpm
       - uses: actions/upload-artifact@v7
         with:
-          name: cadence-rpm-fedora-${{ matrix.fedora }}
-          path: target/rpmbuild/**/*.rpm
+          name: cadence-rpm
+          path: cadence-*.rpm
           if-no-files-found: error
 
   nix:
@@ -101,6 +116,6 @@ jobs:
         run: |
           mkdir release
           find artifacts -type f \( -name '*.flatpak' -o -name '*.rpm' -o -name '*.nar.zst' \) \
-            ! -name '*debuginfo*' ! -name '*debugsource*' -exec mv -t release {} +
+            -exec mv -t release {} +
           (cd release && sha256sum -- * > SHA256SUMS)
           gh release create "$TAG" release/* --verify-tag --title "Cadence ${TAG#v}" --generate-notes

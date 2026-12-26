@@ -29,7 +29,7 @@ flatpak override --user --filesystem=/path/to/music:ro com.github.encodedhelmet.
 
 ### Fedora (RPM)
 
-Download the RPM for your Fedora version, then:
+For Fedora 44 and later:
 
 ```sh
 sudo dnf install ./cadence-*.x86_64.rpm
