@@ -6,7 +6,7 @@ use super::virtual_list::VirtualList;
 use super::{artwork, ellipsized, format, icons, page_padding, placeholder, scroll_gutter};
 use crate::fl;
 use crate::message::Message;
-use crate::model::{AlbumEntry, ArtistEntry, Page, State};
+use crate::model::{AlbumEntry, AlbumRow, ArtistEntry, Page, State};
 use cosmic::iced::{Alignment, Length};
 use cosmic::{Element, theme, widget};
 
@@ -14,12 +14,15 @@ pub fn albums(state: &State) -> Element<'_, Message> {
     if state.albums.is_empty() {
         return placeholder::library(state);
     }
+    let rows = state.album_rows();
     page(
         fl!("albums"),
-        fl!("album-count", count = state.albums.len()),
+        release_count(rows.albums, rows.singles()),
         format!("albums {}", state.search),
-        VirtualList::new(state.albums.len(), row_height(), |index| {
-            album(state, &state.albums[index])
+        VirtualList::new(rows.len(), row_height(), move |row| match rows.get(row) {
+            AlbumRow::AlbumsHeading => heading(fl!("albums")),
+            AlbumRow::SinglesHeading => heading(fl!("singles")),
+            AlbumRow::Entry(index) => album(state, &state.albums[index]),
         })
         .on_scroll(Message::Scrolled),
     )
@@ -68,6 +71,28 @@ fn row_height() -> f32 {
     artwork::ROW_SIZE + 2.0 * f32::from(theme::spacing().space_xxs)
 }
 
+/// Leaves out the kind that there is none of.
+fn release_count(albums: usize, singles: usize) -> String {
+    let mut parts = [String::new(), String::new()];
+    if albums > 0 || singles == 0 {
+        parts[0] = fl!("album-count", count = albums);
+    }
+    if singles > 0 {
+        parts[1] = fl!("single-count", count = singles);
+    }
+    format::join(parts)
+}
+
+/// The start of a section, as high as the other rows.
+fn heading<'a>(text: String) -> Element<'a, Message> {
+    let spacing = theme::spacing();
+    widget::container(widget::text::heading(text))
+        .padding([spacing.space_xxs, spacing.space_xs])
+        .height(Length::Fill)
+        .align_y(Alignment::End)
+        .into()
+}
+
 fn album<'a>(state: &'a State, entry: &'a AlbumEntry) -> Element<'a, Message> {
     let title = if entry.album.is_empty() {
         fl!("unknown-album")
@@ -100,7 +125,7 @@ fn artist(entry: &ArtistEntry) -> Element<'_, Message> {
         artwork::fallback(icons::ARTIST, artwork::ROW_SIZE),
         title,
         format::join([
-            fl!("album-count", count = entry.album_count),
+            release_count(entry.album_count, entry.single_count),
             format::track_count(entry.track_count),
         ]),
         Page::Artist(entry.artist.clone()),

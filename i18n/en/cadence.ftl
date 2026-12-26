@@ -6,6 +6,7 @@ repository = Repository
 # Pages
 songs = Songs
 albums = Albums
+singles = Singles
 artists = Artists
 queue = Queue
 back-to-albums = Back to albums
@@ -21,6 +22,10 @@ track-count = { $count ->
 album-count = { $count ->
     [one] { $count } album
    *[other] { $count } albums
+}
+single-count = { $count ->
+    [one] { $count } single
+   *[other] { $count } singles
 }
 artist-count = { $count ->
     [one] { $count } artist

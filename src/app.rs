@@ -7,8 +7,8 @@ use crate::import;
 use crate::library::{self, Index, Query};
 use crate::message::Message;
 use crate::model::{
-    DIALOG_INPUT, Dialog, Page, PlayStatus, RepeatMode, Row, SEARCH_INPUT, ScanStatus, SortKey,
-    State, Track, TrackId,
+    AlbumRow, DIALOG_INPUT, Dialog, Page, PlayStatus, RepeatMode, Row, SEARCH_INPUT, ScanStatus,
+    SortKey, State, Track, TrackId,
 };
 use crate::player::{Player, PlayerEvent, PlayerEventKind};
 use crate::playlists::{self, Store};
@@ -884,8 +884,12 @@ impl App {
         match state.page {
             Page::Artists => Vec::new(),
             Page::Albums => {
-                let albums = &state.albums[in_view(state.albums.len())];
-                let wanted = albums.iter().map(|a| (&a.first, Some(a.album.as_str())));
+                let rows = state.album_rows();
+                let entries = in_view(rows.len()).filter_map(|row| match rows.get(row) {
+                    AlbumRow::Entry(index) => Some(&state.albums[index]),
+                    _ => None,
+                });
+                let wanted = entries.map(|a| (&a.first, Some(a.album.as_str())));
                 state.covers.request(wanted)
             }
             _ => {

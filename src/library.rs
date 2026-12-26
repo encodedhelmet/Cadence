@@ -180,14 +180,15 @@ impl Index {
                 track: track.clone(),
             })
             .collect();
+        let albums = albums(&items);
         Self {
             by_id: items
                 .iter()
                 .enumerate()
                 .map(|(i, item)| (item.track.id.clone(), i))
                 .collect(),
-            albums: albums(&items),
-            artists: artists(&items),
+            artists: artists(&items, &albums),
+            albums,
             items,
         }
     }
@@ -317,10 +318,10 @@ fn album_groups(tracks: &[Arc<Track>]) -> Vec<Option<AlbumKey>> {
 }
 
 fn albums(items: &[Item]) -> Vec<AlbumEntry> {
-    let mut found: HashMap<&AlbumKey, (&TrackId, Option<u32>, usize)> = HashMap::new();
+    let mut found: HashMap<&AlbumKey, (&Track, Option<u32>, usize)> = HashMap::new();
     for item in items {
         if let Some(group) = &item.group {
-            let (_, year, count) = found.entry(group).or_insert((&item.track.id, None, 0));
+            let (_, year, count) = found.entry(group).or_insert((&item.track, None, 0));
             *year = [*year, item.track.year].into_iter().flatten().min();
             *count += 1;
         }
@@ -328,15 +329,17 @@ fn albums(items: &[Item]) -> Vec<AlbumEntry> {
     let mut entries: Vec<AlbumEntry> = found
         .into_iter()
         .map(|((album, artist), (first, year, track_count))| AlbumEntry {
-            first: first.clone(),
+            first: first.id.clone(),
             album: album.clone(),
             artist: artist.clone(),
             year,
             track_count,
+            single: track_count == 1 && is_alone(first),
         })
         .collect();
     entries.sort_by_cached_key(|entry| {
         (
+            entry.single,
             entry.album.to_lowercase(),
             entry.artist.as_ref().map(|artist| artist.to_lowercase()),
             entry.album.clone(),
@@ -346,7 +349,24 @@ fn albums(items: &[Item]) -> Vec<AlbumEntry> {
     entries
 }
 
-fn artists(items: &[Item]) -> Vec<ArtistEntry> {
+/// Whether a track's tags leave room for others on the same release.
+fn is_alone(track: &Track) -> bool {
+    let numbers = [
+        track.track_number,
+        track.track_total,
+        track.disc_number,
+        track.disc_total,
+    ];
+    numbers.into_iter().flatten().all(|number| number <= 1)
+}
+
+fn artists(items: &[Item], albums: &[AlbumEntry]) -> Vec<ArtistEntry> {
+    let singles: HashSet<(&str, Option<&str>)> = albums
+        .iter()
+        .filter(|entry| entry.single)
+        .map(|entry| (entry.album.as_str(), entry.artist.as_deref()))
+        .collect();
+    let is_single = |(album, artist): &AlbumKey| singles.contains(&(album, artist.as_deref()));
     let mut found: HashMap<&str, (HashSet<&AlbumKey>, usize)> = HashMap::new();
     for item in items {
         let artist = item.track.artist.as_deref();
@@ -362,10 +382,14 @@ fn artists(items: &[Item]) -> Vec<ArtistEntry> {
     }
     let mut entries: Vec<ArtistEntry> = found
         .into_iter()
-        .map(|(artist, (albums, track_count))| ArtistEntry {
-            artist: artist.to_owned(),
-            album_count: albums.len(),
-            track_count,
+        .map(|(artist, (albums, track_count))| {
+            let single_count = albums.iter().filter(|key| is_single(key)).count();
+            ArtistEntry {
+                artist: artist.to_owned(),
+                album_count: albums.len() - single_count,
+                single_count,
+                track_count,
+            }
         })
         .collect();
     entries.sort_by_cached_key(|entry| (entry.artist.to_lowercase(), entry.artist.clone()));
@@ -537,13 +561,14 @@ mod tests {
             .map(|a| (a.album.as_str(), a.artist.as_deref(), a.track_count))
             .collect();
         let expected = [
-            ("Hits", Some("A"), 1),
-            ("Hits", Some("B"), 1),
             ("Mix", None, 2),
             ("Solo", Some("A"), 2),
+            // Singles come last.
+            ("Hits", Some("A"), 1),
+            ("Hits", Some("B"), 1),
         ];
         assert_eq!(names, expected);
-        assert_eq!(albums[3].year, Some(2001));
+        assert_eq!(albums[1].year, Some(2001));
         for album in &albums {
             let page = Page::Album(album.album.clone(), album.artist.clone());
             let tracks = titles(&index, &page, "", SortKey::Album, false);
@@ -551,11 +576,30 @@ mod tests {
         }
         let artists = index.artists(&Query::default());
         assert_eq!(artists[0].artist, "A");
-        assert_eq!((artists[0].album_count, artists[0].track_count), (3, 5));
+        assert_eq!((artists[0].album_count, artists[0].single_count), (2, 1));
+        assert_eq!(artists[0].track_count, 5);
         let page = Page::Artist("A".into());
         assert_eq!(titles(&index, &page, "", SortKey::Album, false).len(), 5);
         assert_eq!(index.albums(&Query::new("hits b")).len(), 1);
         assert_eq!(index.artists(&Query::new("FEAT")).len(), 1);
+    }
+
+    #[test]
+    fn singles_are_told_from_incomplete_albums() {
+        let single = |change: fn(&mut Track)| {
+            let mut track = track("/1", "1", "A", "X", 0, 0);
+            change(&mut track);
+            index(vec![track]).albums(&Query::default())[0].single
+        };
+        assert!(single(|_| ()));
+        assert!(single(
+            |t| (t.track_number, t.track_total) = (Some(1), Some(1))
+        ));
+        assert!(!single(|t| t.track_number = Some(4)));
+        assert!(!single(
+            |t| (t.track_number, t.track_total) = (Some(1), Some(12))
+        ));
+        assert!(!single(|t| t.disc_total = Some(2)));
     }
 
     #[test]
