@@ -2,7 +2,7 @@
 
 //! Making playlists from the files of other players.
 
-mod parse;
+pub mod parse;
 mod resolve;
 
 use crate::export::{Format, is_cancelled, real_path};

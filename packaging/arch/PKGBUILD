@@ -35,7 +35,8 @@ optdepends=(
   'libxkbcommon-x11: X11 sessions'
   'vulkan-driver: draw with Vulkan'
 )
-options=(!debug)
+# The C code in the aws-lc-sys crate does not link with GCC's LTO. Cargo.toml turns on that of Rust.
+options=(!debug !lto)
 source=("$pkgname::git+file://${startdir%/packaging/arch}#commit=$(git -C "$startdir" rev-parse HEAD)")
 sha256sums=(SKIP)
 
