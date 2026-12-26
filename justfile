@@ -13,6 +13,8 @@ desktop-dst := base-dir / 'share' / 'applications' / appid + '.desktop'
 metainfo-dst := base-dir / 'share' / 'metainfo' / appid + '.metainfo.xml'
 icon-dst := base-dir / 'share' / 'icons' / 'hicolor' / 'scalable' / 'apps' / appid + '.svg'
 
+arch-dir := justfile_directory() / 'target' / 'arch'
+
 # Newer revisions of the generator are at github.com/flatpak/flatpak-builder-tools
 flatpak-generator-rev := '9d86d336a39b9af38b86f114b6ce5820fe260f91'
 
@@ -58,3 +60,11 @@ flatpak: flatpak-sources
 # Build the source and binary RPMs into target/rpmbuild
 rpm:
     packaging/rpm/build.sh
+
+# Build the Debian package into target/debian
+deb:
+    packaging/debian/build.sh
+
+# Build the Arch Linux package into target/arch. Arguments are passed to makepkg.
+arch *args:
+    cd packaging/arch && BUILDDIR={{ quote(arch-dir / 'build') }} SRCDEST={{ quote(arch-dir / 'sources') }} PKGDEST={{ quote(arch-dir) }} makepkg --force {{ args }}
