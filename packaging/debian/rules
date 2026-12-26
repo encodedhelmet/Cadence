@@ -1,0 +1,35 @@
+#!/usr/bin/make -f
+
+export CARGO_TARGET_DIR = $(CURDIR)/target
+
+private = debian/cadence/usr/share/cadence
+
+%:
+	dh $@
+
+override_dh_auto_clean:
+
+override_dh_auto_build:
+	cargo build --release --locked
+
+override_dh_auto_test:
+	cargo test --release --locked
+
+# Debian and Ubuntu do not package the COSMIC icon theme, and Cadence has no button icons without it.
+# The wrapper adds the copy that comes with libcosmic, after any theme that the system has.
+override_dh_auto_install:
+	just rootdir=debian/cadence prefix=/usr install
+	install -d debian/cadence/usr/libexec/cadence
+	mv debian/cadence/usr/bin/cadence debian/cadence/usr/libexec/cadence/
+	install -m0755 debian/wrapper.sh debian/cadence/usr/bin/cadence
+	icons=$$(cargo metadata --locked --format-version 1 --filter-platform "$$(rustc --print host-tuple)" \
+	    | jq -r '.packages[] | select(.name == "libcosmic") | .manifest_path | rtrimstr("Cargo.toml")')cosmic-icons \
+	    && just --justfile "$$icons/justfile" icons="$(CURDIR)/$(private)/icons/Cosmic" install \
+	    && install -m0644 "$$icons/LICENSE" $(private)/icons/
+
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym
+
+# Not every Debian tool accepts zstd, the default on Ubuntu.
+override_dh_builddeb:
+	dh_builddeb -- -Zxz

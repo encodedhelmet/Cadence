@@ -1,7 +1,7 @@
 %global appid com.github.encodedhelmet.Cadence
 
 Name:           cadence
-Version:        0.1.0
+Version:        0.1.1
 Release:        1%{?dist}
 Summary:        Music player for the COSMIC desktop
 
@@ -41,6 +41,10 @@ Requires:       mesa-libEGL%{?_isa}
 Recommends:     gstreamer1-plugin-libav%{?_isa}
 Recommends:     gstreamer1-plugins-bad-free%{?_isa}
 Recommends:     mesa-vulkan-drivers%{?_isa}
+# X11 sessions
+Recommends:     libX11-xcb%{?_isa}
+Recommends:     libXi%{?_isa}
+Recommends:     libxkbcommon-x11%{?_isa}
 
 %description
 Cadence plays the music in your music folder, shows the metadata of each
@@ -71,5 +75,8 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{appid}.metai
 %{_metainfodir}/%{appid}.metainfo.xml
 
 %changelog
+* Sat Dec 26 2026 encodedhelmet - 0.1.1-1
+- Update to 0.1.1
+
 * Fri Dec 25 2026 encodedhelmet - 0.1.0-1
 - First package

@@ -902,7 +902,7 @@ impl App {
             (fl!("nav-songs"), "audio-x-generic-symbolic", Page::Songs),
             (fl!("nav-albums"), "media-optical-symbolic", Page::Albums),
             (fl!("nav-artists"), "system-users-symbolic", Page::Artists),
-            (fl!("nav-queue"), "view-list-symbolic", Page::Queue),
+            (fl!("nav-queue"), "playlist-symbolic", Page::Queue),
         ] {
             self.nav
                 .insert()

@@ -1,0 +1,50 @@
+Source: cadence
+Section: sound
+Priority: optional
+Maintainer: encodedhelmet <encodedhelmet@users.noreply.github.com>
+Build-Depends:
+ cargo (>= 1.93) | rustup,
+ debhelper-compat (= 13),
+ gstreamer1.0-plugins-base <!nocheck>,
+ gstreamer1.0-plugins-good <!nocheck>,
+ jq,
+ just,
+ libgstreamer-plugins-base1.0-dev,
+ libgstreamer1.0-dev,
+ libwayland-dev,
+ libxkbcommon-dev,
+ pkgconf,
+ rustc (>= 1.93) | rustup,
+Standards-Version: 4.7.0
+Homepage: https://github.com/encodedhelmet/Cadence
+Vcs-Browser: https://github.com/encodedhelmet/Cadence
+Vcs-Git: https://github.com/encodedhelmet/Cadence.git
+Rules-Requires-Root: no
+
+Package: cadence
+Architecture: amd64 arm64
+Depends:
+ ${misc:Depends},
+ ${shlibs:Depends},
+# Loaded at run time, so not found by dpkg-shlibdeps
+ gstreamer1.0-plugins-base,
+ gstreamer1.0-plugins-good,
+ hicolor-icon-theme,
+ libegl1,
+ libwayland-client0,
+ libwayland-egl1,
+ libxkbcommon0,
+Recommends:
+# AAC, ALAC, WMA, APE and other formats
+ gstreamer1.0-libav,
+ gstreamer1.0-plugins-bad,
+ gstreamer1.0-plugins-ugly,
+ libvulkan1,
+ mesa-vulkan-drivers,
+# X11 sessions
+ libx11-xcb1,
+ libxi6,
+ libxkbcommon-x11-0,
+Description: Music player for the COSMIC desktop
+ Cadence plays the music in your music folder, shows the metadata of each
+ track, and keeps playlists. It follows the theme of the COSMIC desktop.
