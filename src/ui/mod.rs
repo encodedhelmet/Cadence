@@ -10,6 +10,7 @@ mod follow;
 mod format;
 mod header;
 mod icons;
+mod lyric_row;
 mod lyric_timing;
 mod lyrics;
 mod menus;
