@@ -1,0 +1,32 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Cadence
+Source: https://github.com/encodedhelmet/Cadence
+Comment: The crates built into Cadence are under permissive licenses and MPL-2.0.
+ Cargo.lock in the source names each of them.
+
+Files: *
+Copyright: 2026 encodedhelmet
+License: GPL-3.0-only
+
+Files: usr/share/cadence/icons/Cosmic/*
+Copyright: 2022 System76
+License: CC-BY-SA-4.0
+Comment: "Cosmic Icons" (https://github.com/pop-os/cosmic-icons) by System76
+ (https://system76.com), unchanged
+
+License: GPL-3.0-only
+ This program is free software: you can redistribute it and/or modify it under
+ the terms of version 3 of the GNU General Public License as published by the
+ Free Software Foundation.
+ .
+ This program is distributed in the hope that it will be useful, but WITHOUT
+ ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+ .
+ The full text of the license is in /usr/share/common-licenses/GPL-3.
+
+License: CC-BY-SA-4.0
+ This work is licensed under the Creative Commons Attribution-ShareAlike 4.0
+ International License. The full text of the license is in
+ /usr/share/cadence/icons/LICENSE and at
+ https://creativecommons.org/licenses/by-sa/4.0/legalcode

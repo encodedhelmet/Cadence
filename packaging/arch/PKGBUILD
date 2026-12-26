@@ -1,0 +1,67 @@
+# Maintainer: encodedhelmet <encodedhelmet@users.noreply.github.com>
+# Builds the commit that is checked out in the clone around this file.
+
+pkgname=cadence
+pkgver=0.1.1
+pkgrel=1
+pkgdesc='Music player for the COSMIC desktop'
+arch=(x86_64 aarch64)
+url='https://github.com/encodedhelmet/Cadence'
+license=(GPL-3.0-only)
+depends=(
+  cosmic-icon-theme
+  glib2
+  glibc
+  gst-plugins-base
+  gst-plugins-base-libs
+  gst-plugins-good
+  gstreamer
+  hicolor-icon-theme
+  libgcc
+  libglvnd
+  libxkbcommon
+  wayland
+)
+makedepends=(
+  cargo
+  git
+  just
+)
+optdepends=(
+  'gst-libav: AAC, ALAC, WMA, APE and other formats'
+  'gst-plugins-bad: more formats'
+  'gst-plugins-ugly: more formats'
+  'libxi: X11 sessions'
+  'libxkbcommon-x11: X11 sessions'
+  'vulkan-driver: draw with Vulkan'
+)
+options=(!debug)
+source=("$pkgname::git+file://${startdir%/packaging/arch}#commit=$(git -C "$startdir" rev-parse HEAD)")
+sha256sums=(SKIP)
+
+prepare() {
+  cd "$pkgname"
+  if [[ $(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1) != "$pkgver" ]]; then
+    echo 'The versions in Cargo.toml and PKGBUILD differ.' >&2
+    return 1
+  fi
+  cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+  cd "$pkgname"
+  export CARGO_TARGET_DIR=target
+  just build-release --frozen
+}
+
+check() {
+  cd "$pkgname"
+  export CARGO_TARGET_DIR=target
+  just test --release --frozen
+}
+
+package() {
+  cd "$pkgname"
+  export CARGO_TARGET_DIR=target
+  just rootdir="$pkgdir" install
+}
