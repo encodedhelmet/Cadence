@@ -2,55 +2,61 @@
 
 A music player for the [COSMIC](https://system76.com/cosmic) desktop, written in Rust with [libcosmic](https://github.com/pop-os/libcosmic). It plays the tracks in your music folder and follows your COSMIC theme.
 
-- Browse by song, album or artist, and search
-- See the cover of every song and album, from its tags or its folder
-- See each track's metadata: title, artist, album, length, genre, year, track number, codec, bitrate and more
-- Create playlists, and reorder, shuffle or repeat them
-- Export playlists as M3U8, M3U, PLS, XSPF or WPL files for other players
-- Import playlists that other players saved in these formats, matching their tracks to your library
-- Play any format that your GStreamer plugins support, including FLAC, MP3, Opus, Vorbis, AAC and WAV
+[Install](#install) · [Use](#use) · [Build from source](#build-from-source) · [Contribute](#contribute) · [License](#license)
+
+## Features
+
+- **Library:** browse songs, albums, singles and artists, sort the songs, and search. Albums and singles have separate sections.
+- **Covers:** see them beside songs and albums, taken from the tags or from an image in the same folder.
+- **Playback:** line up tracks in a queue, shuffle them, and repeat one or all.
+- **Playlists:** create, reorder, import and export them. Cadence reads and writes M3U8, M3U, PLS, XSPF and WPL files, and matches imported tracks to your library.
+- **Track details:** see the tags, codec, bitrate, sample rate, file location and more.
+- **Formats:** play FLAC, MP3, Opus, Vorbis, AAC, WAV and others, depending on your GStreamer plugins.
 
 Cadence never changes your music files.
 
+It does not support media keys (MPRIS), and there can be a short gap between tracks.
+
 ## Install
 
-Packages for each version are on the [releases page](https://github.com/encodedhelmet/Cadence/releases).
+| Distribution | Use |
+| --- | --- |
+| Fedora 44 and later | [RPM](#fedora) |
+| Debian 13, Ubuntu 24.04, and later | [.deb](#debian-and-ubuntu) |
+| Pop!\_OS 24.04, Linux Mint 22, LMDE 7, Zorin OS 18, elementary OS 8, KDE neon | [.deb](#debian-and-ubuntu) |
+| Arch Linux, EndeavourOS, CachyOS | [pacman package](#arch-linux) |
+| NixOS | [Nix flake](#nixos) |
+| Fedora Silverblue, Kinoite and COSMIC Atomic, Bazzite, Bluefin, Aurora | [Flatpak](#flatpak) |
+| Manjaro, SteamOS, openSUSE, RHEL, AlmaLinux, Rocky Linux, CentOS Stream, Gentoo, Void, Alpine, Solus | [Flatpak](#flatpak) |
+| Any other, or an older version of one above | [Flatpak](#flatpak) |
 
-### Flatpak
+The packages are tested on Fedora 44, Debian 13, Ubuntu 24.04 and Arch Linux only. The other distributions listed for the `.deb` and pacman packages are based on these.
 
-The Flatpak needs the [Flathub](https://flathub.org/setup) remote for its runtime.
+The files are on the [latest release](https://github.com/encodedhelmet/Cadence/releases/latest) page, and are for x86-64. Run the commands below in the folder that you downloaded the file to. Cadence does not update itself: to update, download the new file and install it in the same way.
 
-```sh
-flatpak install --user ./cadence.flatpak
-```
+### Fedora
 
-It can read your music folder only. To give it another folder, such as one that your music folder links to:
-
-```sh
-flatpak override --user --filesystem=/path/to/music:ro com.github.encodedhelmet.Cadence
-```
-
-### Fedora (RPM)
-
-For Fedora 44 and later:
+Download the `.rpm` file, then:
 
 ```sh
 sudo dnf install ./cadence-*.x86_64.rpm
 ```
 
-On an atomic desktop, use `rpm-ostree install ./cadence-*.x86_64.rpm` and restart.
+On an atomic desktop, the [Flatpak](#flatpak) is simpler. To layer the RPM instead, run `rpm-ostree install ./cadence-*.x86_64.rpm` and restart.
 
-### Debian, Ubuntu and Pop!\_OS (apt)
+The RPM does not install on openSUSE, which has no `cosmic-icon-theme` package.
 
-For Debian 13, Ubuntu 24.04, Pop!\_OS 24.04 and later, on x86-64:
+### Debian and Ubuntu
+
+Download the `.deb` file, then:
 
 ```sh
 sudo apt install ./cadence_*_amd64.deb
 ```
 
-Debian and Ubuntu do not package the COSMIC icon theme, so the package brings its own copy, which only Cadence uses.
+### Arch Linux
 
-### Arch Linux (pacman)
+Download the `.pkg.tar.zst` file, then:
 
 ```sh
 sudo pacman -Syu
@@ -61,7 +67,7 @@ For AAC, ALAC, WMA and other formats, also install `gst-libav`.
 
 ### NixOS
 
-Try it without installing:
+With flakes enabled, try it without installing:
 
 ```sh
 nix run github:encodedhelmet/Cadence
@@ -88,6 +94,51 @@ To install it, add the flake to your inputs and the package to your configuratio
 }
 ```
 
+Nix builds Cadence from source.
+
+### Flatpak
+
+This works on any distribution that has Flatpak. If yours does not have it yet, install it first:
+
+| Distribution | Command |
+| --- | --- |
+| Debian, Ubuntu | `sudo apt install flatpak` |
+| openSUSE | `sudo zypper install flatpak` |
+| RHEL, AlmaLinux, Rocky Linux, CentOS Stream | `sudo dnf install flatpak` |
+| Gentoo | `sudo emerge --ask sys-apps/flatpak` |
+| Void | `sudo xbps-install -S flatpak` |
+| Alpine | `doas apk add flatpak` |
+| Solus | `sudo eopkg install flatpak` |
+| Any other | See [Flathub's setup guide](https://flathub.org/setup) |
+
+Restart after installing Flatpak. Then add Flathub, which provides the runtime, and install Cadence:
+
+```sh
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+curl -LO https://github.com/encodedhelmet/Cadence/releases/latest/download/cadence.flatpak
+flatpak install --user --or-update ./cadence.flatpak
+```
+
+To update, run the last two commands again.
+
+The Flatpak can read only your music folder. If that folder links to another one, give Cadence access to it:
+
+```sh
+flatpak override --user --filesystem=/path/to/music:ro com.github.encodedhelmet.Cadence
+```
+
+## Use
+
+Open Cadence from your app library. It lists the music in your XDG music folder, usually `~/Music`, and in the folders inside it. After you add files, press the **Scan for music** button in the header.
+
+To play another folder, name it on the command line:
+
+```sh
+cadence ~/other-music
+```
+
+With the Flatpak, give it [access to the folder](#flatpak) first, then use `flatpak run com.github.encodedhelmet.Cadence ~/other-music`.
+
 ## Build from source
 
 You need Rust 1.93 or later, [just](https://github.com/casey/just), a C compiler, and the development files for GStreamer, libxkbcommon and Wayland.
@@ -95,18 +146,21 @@ You need Rust 1.93 or later, [just](https://github.com/casey/just), a C compiler
 On Fedora:
 
 ```sh
-sudo dnf install cargo just gcc gstreamer1-devel gstreamer1-plugins-base-devel \
-    libxkbcommon-devel wayland-devel \
+sudo dnf install git cargo just gcc gstreamer1-devel gstreamer1-plugins-base-devel \
+    libxkbcommon-devel wayland-devel cosmic-icon-theme \
     gstreamer1-plugins-good gstreamer1-plugin-libav
 ```
 
-On Debian, Ubuntu or Pop!\_OS, install Rust with [rustup](https://rustup.rs) if the packaged version is too old:
+On Debian 13, Ubuntu 24.04 or Pop!\_OS 24.04, whose own Rust is too old, `rustup` provides a newer one:
 
 ```sh
-sudo apt install cargo just gcc pkg-config libgstreamer1.0-dev \
+sudo apt install git rustup just gcc pkg-config libgstreamer1.0-dev \
     libgstreamer-plugins-base1.0-dev libxkbcommon-dev libwayland-dev \
     gstreamer1.0-plugins-good gstreamer1.0-libav
+rustup default stable
 ```
+
+Debian and Ubuntu do not package the COSMIC icon theme, so a plain build has no button icons there. [Build the `.deb`](#build-the-packages) instead, which includes them.
 
 Then build and install:
 
@@ -117,31 +171,35 @@ just
 sudo just install
 ```
 
-`sudo just prefix=/usr/local install` installs elsewhere, and `sudo just uninstall` removes it again.
+This installs to `/usr`. For another place, use `sudo just prefix=/usr/local install`. To uninstall, run `sudo just uninstall` with the same `prefix`.
 
-To run it without installing, use `just run`. Cadence plays your XDG music folder unless you name another one: `just run ~/other-music`.
+To run Cadence without installing it, use `just run`, or `just run ~/other-music` for another folder.
 
 ### Build the packages
 
-| Package | Command | Also needs |
-| --- | --- | --- |
-| Flatpak | `just flatpak` | `flatpak-builder`, `python3-aiohttp`, `python3-tomlkit`, and the Flathub remote |
-| RPM | `just rpm` | `rpm-build`, and `sudo dnf builddep packaging/rpm/cadence.spec` |
-| Debian | `just deb` | `sudo apt build-dep ./packaging`, and Rust 1.93 or later |
-| Arch Linux | `just arch` | `base-devel`, and the dependencies in `packaging/arch/PKGBUILD`, which `just arch --syncdeps` installs |
-| Nix | `nix build` | Nix with flakes enabled |
+| Package | Command | Needs | Output |
+| --- | --- | --- | --- |
+| Flatpak | `just flatpak` | `flatpak-builder`, `python3-aiohttp`, `python3-tomlkit`, and the Flathub remote | Installed for your user |
+| RPM | `just rpm` | `rpm-build`, `dnf5-plugins`, and `sudo dnf builddep packaging/rpm/cadence.spec` | `target/rpmbuild` |
+| Debian | `just deb` | `sudo apt build-dep ./packaging`, and Rust 1.93 or later | `target/debian` |
+| Arch Linux | `just arch --syncdeps` | `base-devel` and `git` | `target/arch` |
+| Nix | `nix build` | Nix with flakes enabled | `result` |
 
-`just flatpak` also installs the result for your user. `just rpm`, `just deb` and `just arch` package the last commit, not uncommitted changes, and write to `target/rpmbuild`, `target/debian` and `target/arch`.
+`just rpm`, `just deb` and `just arch` package the last commit, without uncommitted changes.
 
-If the `cargo` package of your Debian or Ubuntu release is too old, `apt build-dep` installs `rustup` instead. Run `rustup default stable` before you build. A package runs on the release that it was built on and on later ones, so the released one is built on Ubuntu 24.04.
-
-The `PKGBUILD` builds the commit that is checked out in the clone around it, not a downloaded release. You can also run `makepkg --syncdeps --install` in `packaging/arch`.
+A `.deb` or RPM runs on the release that it was built on and on later ones. The released `.deb` is built on Ubuntu 24.04, and the RPM on Fedora 44.
 
 ## Contribute
 
 Run `just check` and `just test` before you open a pull request. GitHub Actions runs both and builds every package.
 
-To release a version, set it in `Cargo.toml`, `packaging/rpm/cadence.spec`, `packaging/debian/changelog` and `packaging/arch/PKGBUILD`, run `cargo check` to update `Cargo.lock`, merge that, then push a matching tag such as `v0.1.1`. The builds fail if these versions differ. The packages are built and attached to a new GitHub release. Built packages are never committed.
+### Release a version
+
+1. Set the version in `Cargo.toml`, `packaging/rpm/cadence.spec`, `packaging/debian/changelog` and `packaging/arch/PKGBUILD`. The builds fail if these differ.
+2. Run `cargo check` to update `Cargo.lock`.
+3. Merge the change, then push a tag that is `v` followed by the version.
+
+GitHub Actions then builds the packages and attaches them to a new release.
 
 ## License
 
