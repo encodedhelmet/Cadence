@@ -70,4 +70,6 @@ pub enum Message {
     /// Periodic position report.
     Tick(Duration),
     ConfigChanged(Config),
+    /// Write the settings, unless they changed again after this was scheduled.
+    SaveSettings(u64),
 }
