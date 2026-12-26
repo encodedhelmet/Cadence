@@ -1,0 +1,11 @@
+/target/
+/vendor/
+/vendor.tar*
+/.cargo/
+/result
+/result-*
+/.flatpak-builder/
+/build-dir/
+/repo/
+*.flatpak
+*.rpm
