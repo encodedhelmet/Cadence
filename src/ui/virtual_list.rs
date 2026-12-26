@@ -5,11 +5,15 @@
 //! libcosmic's own lists build a widget for every item, which is too slow for a library of ten
 //! thousand tracks. All rows here share one height, so the rows in view follow from the scroll
 //! offset alone. Place it inside a vertical `scrollable`.
+//!
+//! libcosmic's menus only work in a scrolled `scrollable` if they do not know that they are in
+//! one: they mix up window and content coordinates, and so do not open, or open in the wrong
+//! place. Rows therefore get their events and overlays in window coordinates.
 
 use cosmic::iced::advanced::layout::{Limits, Node};
 use cosmic::iced::advanced::widget::{Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, overlay, renderer};
-use cosmic::iced::{Event, Length, Rectangle, Size, Vector, mouse, touch, window};
+use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector, mouse, touch, window};
 use cosmic::{Element, Renderer, Theme};
 use std::ops::Range;
 
@@ -28,6 +32,36 @@ pub struct VirtualList<'a, Message> {
 #[derive(Default)]
 struct State {
     range: Range<usize>,
+    /// The layouts of the built rows, relative to the list. Kept here rather than in the list's
+    /// own node, as a `Layout` can only be moved by making it anew from its node.
+    nodes: Vec<Node>,
+}
+
+impl State {
+    /// The layouts of the built rows, for a list at `position`.
+    fn layouts(&self, position: Point) -> impl Iterator<Item = Layout<'_>> {
+        let offset = position - Point::ORIGIN;
+        self.nodes
+            .iter()
+            .map(move |node| Layout::with_offset(offset, node))
+    }
+}
+
+/// Undo the scroll offset that a `scrollable` added to the cursor.
+fn cursor_in_window(cursor: mouse::Cursor, scrolled: Vector) -> mouse::Cursor {
+    let convert = |position: Point| {
+        // Far down, adding the offset has rounded the position. A menu opens only if the pointer
+        // is not above or left of where it was clicked, so make sure to never round up.
+        let error = position.y.abs() * f32::EPSILON;
+        position - scrolled - Vector::new(0.0, error)
+    };
+    match cursor {
+        // Without an offset, the position is still exact.
+        _ if scrolled == Vector::ZERO => cursor,
+        mouse::Cursor::Available(position) => mouse::Cursor::Available(convert(position)),
+        mouse::Cursor::Levitating(position) => mouse::Cursor::Levitating(convert(position)),
+        mouse::Cursor::Unavailable => cursor,
+    }
 }
 
 impl<'a, Message> VirtualList<'a, Message> {
@@ -106,10 +140,11 @@ impl<Message> Widget<Message, Theme, Renderer> for VirtualList<'_, Message> {
     }
 
     fn layout(&mut self, tree: &mut Tree, renderer: &Renderer, limits: &Limits) -> Node {
-        let start = tree.state.downcast_ref::<State>().range.start;
+        let state = tree.state.downcast_mut::<State>();
+        let start = state.range.start;
         let row_size = Size::new(limits.max().width, self.row_height);
         let row_limits = Limits::new(row_size, row_size);
-        let nodes = self
+        state.nodes = self
             .rows
             .iter_mut()
             .zip(&mut tree.children)
@@ -120,10 +155,7 @@ impl<Message> Widget<Message, Theme, Renderer> for VirtualList<'_, Message> {
                     .move_to((0.0, (start + i) as f32 * self.row_height))
             })
             .collect();
-        Node::with_children(
-            Size::new(row_size.width, self.len as f32 * self.row_height),
-            nodes,
-        )
+        Node::new(Size::new(row_size.width, self.len as f32 * self.row_height))
     }
 
     fn update(
@@ -150,14 +182,18 @@ impl<Message> Widget<Message, Theme, Renderer> for VirtualList<'_, Message> {
                 return;
             }
         }
+        let scrolled = layout.virtual_offset();
+        let cursor = cursor_in_window(cursor, scrolled);
+        let viewport = *viewport - scrolled;
+        let state = tree.state.downcast_ref::<State>();
         for ((row, tree), layout) in self
             .rows
             .iter_mut()
             .zip(&mut tree.children)
-            .zip(layout.children())
+            .zip(state.layouts(layout.position() - scrolled))
         {
             row.as_widget_mut().update(
-                tree, event, layout, cursor, renderer, clipboard, shell, viewport,
+                tree, event, layout, cursor, renderer, clipboard, shell, &viewport,
             );
         }
     }
@@ -172,7 +208,13 @@ impl<Message> Widget<Message, Theme, Renderer> for VirtualList<'_, Message> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        for ((row, tree), layout) in self.rows.iter().zip(&tree.children).zip(layout.children()) {
+        let state = tree.state.downcast_ref::<State>();
+        for ((row, tree), layout) in self
+            .rows
+            .iter()
+            .zip(&tree.children)
+            .zip(state.layouts(layout.position()))
+        {
             if layout.bounds().intersects(viewport) {
                 row.as_widget()
                     .draw(tree, renderer, theme, style, layout, cursor, viewport);
@@ -188,10 +230,11 @@ impl<Message> Widget<Message, Theme, Renderer> for VirtualList<'_, Message> {
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
+        let state = tree.state.downcast_ref::<State>();
         self.rows
             .iter()
             .zip(&tree.children)
-            .zip(layout.children())
+            .zip(state.layouts(layout.position()))
             .map(|((row, tree), layout)| {
                 row.as_widget()
                     .mouse_interaction(tree, layout, cursor, viewport, renderer)
@@ -207,11 +250,12 @@ impl<Message> Widget<Message, Theme, Renderer> for VirtualList<'_, Message> {
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
+        let state = tree.state.downcast_ref::<State>();
         for ((row, tree), layout) in self
             .rows
             .iter_mut()
             .zip(&mut tree.children)
-            .zip(layout.children())
+            .zip(state.layouts(layout.position()))
         {
             row.as_widget_mut()
                 .operate(tree, layout, renderer, operation);
@@ -226,14 +270,15 @@ impl<Message> Widget<Message, Theme, Renderer> for VirtualList<'_, Message> {
         viewport: &Rectangle,
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        let state = tree.state.downcast_ref::<State>();
         let children: Vec<_> = self
             .rows
             .iter_mut()
             .zip(&mut tree.children)
-            .zip(layout.children())
+            .zip(state.layouts(layout.position() + translation))
             .filter_map(|((row, tree), layout)| {
                 row.as_widget_mut()
-                    .overlay(tree, layout, renderer, viewport, translation)
+                    .overlay(tree, layout, renderer, viewport, Vector::ZERO)
             })
             .collect();
         (!children.is_empty()).then(|| {
@@ -329,44 +374,67 @@ mod tests {
     use super::*;
     use cosmic::iced::advanced::{clipboard, renderer::Headless};
     use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
-    use cosmic::iced::{Font, Pixels, Point};
+    use cosmic::iced::{Color, Font, Pixels};
     use cosmic::widget::{self, menu};
     use mouse::Button::{Left, Right};
-    use mouse::Event::{ButtonPressed, ButtonReleased, CursorMoved};
+    use mouse::Event::{ButtonPressed, ButtonReleased, CursorMoved, WheelScrolled};
 
     const WIDTH: u16 = 100;
+    const ROW_HEIGHT: f32 = 100.0;
     const SIZE: Size = Size::new(400.0, 400.0);
 
-    fn list() -> Element<'static, &'static str> {
-        VirtualList::new(3, 100.0, |_| {
+    /// Rows with a menu that opens with a right click and from a button at their start. The
+    /// entry in its submenu sends the index of the row.
+    fn list(len: usize) -> Element<'static, usize> {
+        let list = VirtualList::new(len, ROW_HEIGHT, |index| {
             let button = |label, message| {
                 menu::menu_button(vec![widget::text::body(label).into()]).on_press_maybe(message)
             };
-            let entry = Element::from(button("Entry", Some("entry")));
-            let folder = widget::RcElementWrapper::new(button("Folder", None).into());
-            let items = vec![menu::Tree::with_children(folder, vec![entry])];
-            let row = widget::space::horizontal().height(Length::Fill);
+            let folder = |label, children| {
+                let button = widget::RcElementWrapper::new(button(label, None).into());
+                menu::Tree::with_children(button, children)
+            };
+            let entry = Element::from(button("Entry", Some(index)));
+            let items = vec![folder("Folder", vec![entry.into()])];
+            let bar = menu::bar(vec![folder("Menu", items.clone())])
+                .item_width(menu::ItemWidth::Uniform(WIDTH));
+            let row = widget::row::with_capacity(2)
+                .push(bar)
+                .push(widget::space::horizontal().height(Length::Fill))
+                .align_y(cosmic::iced::Alignment::Center);
             widget::context_menu(row, Some(items))
                 .item_width(menu::ItemWidth::Uniform(WIDTH))
                 .into()
-        })
-        .into()
+        });
+        widget::scrollable(list).into()
     }
 
     /// Runs the list the way the application does: each event is handled before the next arrives.
     struct Window {
+        len: usize,
         cache: Option<Cache>,
         renderer: Renderer,
         cursor: Point,
-        messages: Vec<&'static str>,
+        messages: Vec<usize>,
     }
 
     impl Window {
+        async fn new(len: usize) -> Self {
+            let renderer = Renderer::new(Font::default(), Pixels(14.0), Some("tiny-skia")).await;
+            Self {
+                len,
+                cache: Some(Cache::new()),
+                renderer: renderer.unwrap(),
+                cursor: Point::ORIGIN,
+                messages: Vec::new(),
+            }
+        }
+
         fn send(&mut self, event: Event) {
             let redraw = window::Event::RedrawRequested(std::time::Instant::now());
             for event in [event, Event::Window(redraw)] {
                 let cache = self.cache.take().unwrap();
-                let mut ui = UserInterface::build(list(), SIZE, cache, &mut self.renderer);
+                let mut ui = UserInterface::build(list(self.len), SIZE, cache, &mut self.renderer);
                 let _ = ui.update(
                     &[event],
                     mouse::Cursor::Available(self.cursor),
@@ -374,6 +442,13 @@ mod tests {
                     &mut clipboard::Null,
                     &mut self.messages,
                 );
+                let style = renderer::Style {
+                    icon_color: Color::WHITE,
+                    text_color: Color::WHITE,
+                    scale_factor: 1.0,
+                };
+                let cursor = mouse::Cursor::Available(self.cursor);
+                ui.draw(&mut self.renderer, &Theme::dark(), &style, cursor);
                 self.cache = Some(ui.into_cache());
             }
         }
@@ -389,26 +464,69 @@ mod tests {
             let position = self.cursor;
             self.send(Event::Mouse(CursorMoved { position }));
         }
+
+        fn scroll(&mut self, pixels: f32) {
+            let delta = mouse::ScrollDelta::Pixels { x: 0.0, y: -pixels };
+            self.send(Event::Mouse(WheelScrolled { delta }));
+        }
+
+        /// Whether anything is drawn in the middle of a menu item at this position.
+        fn shows_item(&mut self, x: f32, y: f32) -> bool {
+            let size = Size::new(SIZE.width as u32, SIZE.height as u32);
+            let image = self.renderer.screenshot(size, 1.0, Color::BLACK);
+            let pixel = (y as usize * size.width as usize + x as usize) * 4;
+            image[pixel..pixel + 3] != [0; 3]
+        }
     }
 
     #[tokio::test]
     async fn submenus_open_again_after_a_click_outside() {
-        let renderer = Renderer::new(Font::default(), Pixels(14.0), Some("tiny-skia")).await;
-        let mut window = Window {
-            cache: Some(Cache::new()),
-            renderer: renderer.unwrap(),
-            cursor: Point::ORIGIN,
-            messages: Vec::new(),
-        };
-        window.hover(20.0, 50.0);
+        let mut window = Window::new(3).await;
+        window.hover(100.0, 50.0);
         for opened in 1..=3 {
-            window.click(Right, 20.0, 50.0);
-            window.hover(40.0, 60.0);
-            window.click(Left, 40.0 + f32::from(WIDTH), 60.0);
+            window.click(Right, 100.0, 50.0);
+            window.hover(120.0, 60.0);
+            window.click(Left, 120.0 + f32::from(WIDTH), 60.0);
             assert_eq!(window.messages.len(), opened);
 
-            window.click(Right, 20.0, 50.0);
+            window.click(Right, 100.0, 50.0);
             window.click(Left, 350.0, 350.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn menus_open_in_place_when_scrolled() {
+        for len in [5, 10_000] {
+            // Up to a few pixels, a row, far down and at the very end.
+            for scrolled in [0.0, 1.0, 7.0, 100.0, 500_000.0, 2_000_000.0] {
+                let mut window = Window::new(len).await;
+                window.hover(100.0, 50.0);
+                window.scroll(scrolled);
+                let scrolled = scrolled.min(len as f32 * ROW_HEIGHT - SIZE.height);
+                // Far down, positions between pixels are rounded.
+                for y in [150.0, 150.3, 150.99] {
+                    let row = ((scrolled + y) / ROW_HEIGHT) as usize;
+                    // At the pointer after a right click, and below the button.
+                    let top = ((row as f32 + 0.5) * ROW_HEIGHT - scrolled).floor();
+                    for (button, x, y, item_y) in
+                        [(Right, 100.3, y, y + 15.0), (Left, 20.0, top, top + 35.0)]
+                    {
+                        let case = format!("{button:?} at {y}, {scrolled} of {len} rows");
+                        assert!(!window.shows_item(x + 5.0, item_y), "{case}");
+                        for _ in 0..2 {
+                            window.click(button, x, y);
+                            assert!(window.shows_item(x + 5.0, item_y), "{case}");
+                            window.click(Left, 390.0, 390.0);
+                            assert!(!window.shows_item(x + 5.0, item_y), "{case}");
+                        }
+                        window.click(button, x, y);
+                        window.hover(x + 10.0, item_y);
+                        window.click(Left, x + 10.0 + f32::from(WIDTH), item_y);
+                        assert_eq!(window.messages, [row], "{case}");
+                        window.messages.clear();
+                    }
+                }
+            }
         }
     }
 }
