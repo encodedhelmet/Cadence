@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Cadence
+Comment=Play the music in your music folder
+Type=Application
+Icon=com.github.encodedhelmet.Cadence
+Exec=cadence
+Terminal=false
+StartupNotify=true
+Categories=COSMIC;AudioVideo;Audio;Player;
+Keywords=music;

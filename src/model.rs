@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Plain data shared by the engine and the interface.
+
+use cosmic::widget::image;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// A track is identified by its absolute path.
+pub type TrackId = Arc<Path>;
+pub type PlaylistId = u64;
+
+/// Everything known about one audio file. Absent tags are `None`, never placeholder text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Track {
+    pub id: TrackId,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    pub composer: Option<String>,
+    pub genre: Option<String>,
+    pub year: Option<u32>,
+    pub track_number: Option<u32>,
+    pub track_total: Option<u32>,
+    pub disc_number: Option<u32>,
+    pub disc_total: Option<u32>,
+    pub comment: Option<String>,
+    pub duration: Option<Duration>,
+    pub codec: Option<String>,
+    /// kbit/s
+    pub bitrate: Option<u32>,
+    /// Hz
+    pub sample_rate: Option<u32>,
+    pub bit_depth: Option<u8>,
+    pub channels: Option<u8>,
+    pub file_size: u64,
+}
+
+impl Track {
+    /// A track with no metadata.
+    pub fn untagged(path: &Path) -> Self {
+        Self {
+            id: Arc::from(path),
+            title: None,
+            artist: None,
+            album: None,
+            album_artist: None,
+            composer: None,
+            genre: None,
+            year: None,
+            track_number: None,
+            track_total: None,
+            disc_number: None,
+            disc_total: None,
+            comment: None,
+            duration: None,
+            codec: None,
+            bitrate: None,
+            sample_rate: None,
+            bit_depth: None,
+            channels: None,
+            file_size: 0,
+        }
+    }
+
+    /// The tagged title, or the file name without its extension.
+    pub fn display_title(&self) -> String {
+        self.title.clone().unwrap_or_else(|| {
+            self.id
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Playlist {
+    pub id: PlaylistId,
+    pub name: String,
+    /// May name files that no longer exist, and may hold a track more than once.
+    pub tracks: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ScanStatus {
+    #[default]
+    Scanning,
+    Ready,
+    /// The music directory is missing or unreadable.
+    Failed(String),
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PlayStatus {
+    #[default]
+    Stopped,
+    Playing,
+    Paused,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RepeatMode {
+    #[default]
+    Off,
+    All,
+    One,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SortKey {
+    Title,
+    #[default]
+    Artist,
+    Album,
+    Duration,
+}
+
+/// Which list the main area shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Page {
+    #[default]
+    Songs,
+    Albums,
+    Artists,
+    /// Tracks of one album: (album, album artist).
+    Album(String, Option<String>),
+    Artist(String),
+    Queue,
+    Playlist(PlaylistId),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ContextPage {
+    #[default]
+    About,
+    TrackDetails(TrackIdOrNone),
+}
+pub type TrackIdOrNone = Option<TrackId>;
+
+/// A modal dialog. The `String` is the current text of its name field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Dialog {
+    /// Create a playlist, then add these tracks to it.
+    NewPlaylist(String, Vec<TrackId>),
+    RenamePlaylist(PlaylistId, String),
+    DeletePlaylist(PlaylistId),
+}
+
+/// One row of the visible track list.
+#[derive(Debug, Clone)]
+pub struct Row {
+    pub track: Arc<Track>,
+    /// Index in the underlying queue or playlist, before search filtering.
+    pub position: usize,
+    /// False when a playlist entry's file is not in the library.
+    pub available: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlbumEntry {
+    pub album: String,
+    pub artist: Option<String>,
+    pub year: Option<u32>,
+    pub track_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtistEntry {
+    pub artist: String,
+    pub album_count: usize,
+    pub track_count: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Playback {
+    pub status: PlayStatus,
+    pub current: Option<Arc<Track>>,
+    /// Index of the current entry in the queue page's rows.
+    pub queue_index: Option<usize>,
+    /// Shown position. Follows the slider while the user drags it.
+    pub position: Duration,
+    pub duration: Option<Duration>,
+    /// 0.0 to 1.0
+    pub volume: f64,
+    pub muted: bool,
+    pub shuffle: bool,
+    pub repeat: RepeatMode,
+    pub art: Option<image::Handle>,
+}
+
+/// All that the views read. The engine keeps it current; views never change it.
+#[derive(Debug, Default)]
+pub struct State {
+    pub music_dir: PathBuf,
+    pub scan: ScanStatus,
+    pub library: HashMap<TrackId, Arc<Track>>,
+    pub playlists: Vec<Playlist>,
+    pub page: Page,
+    /// Tracks of the current page, filtered by `search` and sorted. Empty on Albums and Artists.
+    pub rows: Vec<Row>,
+    /// Filtered by `search` too.
+    pub albums: Vec<AlbumEntry>,
+    pub artists: Vec<ArtistEntry>,
+    pub search: String,
+    pub search_active: bool,
+    pub sort: SortKey,
+    pub sort_descending: bool,
+    pub playback: Playback,
+    pub dialog: Option<Dialog>,
+    pub context_page: ContextPage,
+}

@@ -1,0 +1,39 @@
+[package]
+name = "cadence"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+license = "GPL-3.0-only"
+description = "Music player for the COSMIC desktop"
+repository = "https://github.com/encodedhelmet/Cadence"
+
+[dependencies]
+anyhow = "1"
+dirs = "6"
+futures = "0.3"
+gstreamer = "0.25"
+i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
+i18n-embed-fl = "0.10"
+lofty = "0.22"
+open = "5"
+rand = "0.9"
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+walkdir = "2"
+
+[dependencies.libcosmic]
+git = "https://github.com/pop-os/libcosmic.git"
+features = ["about", "single-instance", "wgpu", "xdg-portal"]
+
+[build-dependencies]
+xdgen = "0.1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
