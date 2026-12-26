@@ -41,6 +41,10 @@ Requires:       mesa-libEGL%{?_isa}
 Recommends:     gstreamer1-plugin-libav%{?_isa}
 Recommends:     gstreamer1-plugins-bad-free%{?_isa}
 Recommends:     mesa-vulkan-drivers%{?_isa}
+# X11 sessions
+Recommends:     libX11-xcb%{?_isa}
+Recommends:     libXi%{?_isa}
+Recommends:     libxkbcommon-x11%{?_isa}
 
 %description
 Cadence plays the music in your music folder, shows the metadata of each
