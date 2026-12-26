@@ -20,6 +20,7 @@ pub const QUEUE: &str = "playlist-symbolic";
 pub const RENAME: &str = "edit-symbolic";
 pub const RESCAN: &str = "view-refresh-symbolic";
 pub const SEARCH: &str = "system-search-symbolic";
+pub const SETTINGS: &str = "preferences-system-symbolic";
 pub const SHUFFLE: &str = "media-playlist-shuffle-symbolic";
 pub const TRACK: &str = "audio-x-generic-symbolic";
 
@@ -34,6 +35,11 @@ pub fn repeat(mode: RepeatMode) -> icon::Handle {
         ))
         .symbolic(true),
     }
+}
+
+/// The Cosmic icon theme has none for this either.
+pub fn lyrics() -> icon::Handle {
+    icon::from_svg_bytes(include_bytes!("../../resources/icons/lyrics-symbolic.svg")).symbolic(true)
 }
 
 pub fn volume(playback: &Playback) -> &'static str {

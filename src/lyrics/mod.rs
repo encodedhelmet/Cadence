@@ -2,9 +2,6 @@
 
 //! Lyrics for a track.
 
-// Nothing shows lyrics yet.
-#![allow(dead_code)]
-
 mod lines;
 mod lrc;
 mod lyricsfile;

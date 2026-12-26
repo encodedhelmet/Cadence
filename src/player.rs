@@ -13,9 +13,13 @@ use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const TICK_INTERVAL: Duration = Duration::from_millis(250);
+/// How often to check the position for a cue, which a seek may have brought closer.
+const CUE_INTERVAL: Duration = Duration::from_millis(50);
+/// The shortest time to wait for a cue, as the position may stand still just before it.
+const CUE_PRECISION: Duration = Duration::from_millis(4);
 
 /// Something that happened to a loaded track.
 #[derive(Debug, Clone)]
@@ -179,7 +183,8 @@ impl Player {
         self.shared.seeking.store(true, Ordering::SeqCst);
         let result = self
             .playbin
-            .seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT, position);
+            // Not to the nearest key unit, which can be most of a second too early for the lyrics.
+            .seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, position);
         if let Err(why) = &result {
             tracing::warn!(%why, "seeking");
             self.shared.seeking.store(false, Ordering::SeqCst);
@@ -227,12 +232,14 @@ impl Player {
         })
     }
 
-    /// Reports the position of the loaded track regularly.
-    pub fn ticks(&self) -> Subscription<Duration> {
+    /// Reports the position of the loaded track regularly, and whenever it passes one of `cues`,
+    /// which are in order.
+    pub fn ticks(&self, cues: Arc<[Duration]>) -> Subscription<Duration> {
         let source = TickSource {
             playbin: self.playbin.clone(),
             shared: self.shared.clone(),
             generation: self.generation(),
+            cues,
         };
         Subscription::run_with(source, |source| ticks(source.clone()))
     }
@@ -270,26 +277,42 @@ struct TickSource {
     playbin: gst::Element,
     shared: Arc<Shared>,
     generation: u64,
+    cues: Arc<[Duration]>,
 }
 
 impl Hash for TickSource {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.generation.hash(state);
+        self.cues.hash(state);
     }
 }
 
 fn ticks(source: TickSource) -> BoxStream<'static, Duration> {
-    let mut interval = tokio::time::interval(TICK_INTERVAL);
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    stream::unfold((source, interval), |(source, mut interval)| async move {
+    // With the time of the last report, and how many cues had passed by then.
+    stream::unfold((source, None), |(source, last)| async move {
         loop {
-            interval.tick().await;
             if source.shared.generation.load(Ordering::SeqCst) != source.generation {
                 return None;
             }
+            let mut wait = match last {
+                Some((at, _)) => TICK_INTERVAL.saturating_sub(Instant::elapsed(&at)),
+                None => Duration::ZERO,
+            };
             if let Some(position) = position(&source.playbin, &source.shared) {
-                return Some((position, (source, interval)));
+                let passed = source.cues.partition_point(|cue| *cue <= position);
+                if wait.is_zero() || last.is_some_and(|(_, before)| before != passed) {
+                    return Some((position, (source, Some((Instant::now(), passed)))));
+                }
+                if let Some(next) = source.cues.get(passed) {
+                    wait = wait.min(next.saturating_sub(position));
+                }
+            } else if wait.is_zero() {
+                wait = TICK_INTERVAL;
             }
+            if !source.cues.is_empty() {
+                wait = wait.min(CUE_INTERVAL);
+            }
+            tokio::time::sleep(wait.max(CUE_PRECISION)).await;
         }
     })
     .boxed()
@@ -298,7 +321,6 @@ fn ticks(source: TickSource) -> BoxStream<'static, Duration> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use std::time::Instant;
 
     /// Silence.
     pub fn wav(seconds: u32) -> Vec<u8> {
@@ -416,6 +438,43 @@ pub mod tests {
         // The failure is waiting to be received, but no longer applies.
         player.load(&path);
         assert_eq!(outcome(&player, Duration::from_millis(300)), None);
+    }
+
+    #[test]
+    fn ticks_come_at_cues() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.wav");
+        std::fs::write(&path, wav(20)).unwrap();
+        let player = silent_player();
+        player.load(&path);
+        wait_for_position(&player, Duration::from_millis(1));
+        let cues = [600, 640, 5000, 5100].map(Duration::from_millis);
+        let source = TickSource {
+            playbin: player.playbin.clone(),
+            shared: player.shared.clone(),
+            generation: player.generation(),
+            cues: cues.into(),
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let mut ticks = ticks(source);
+            let mut first_past = async |cue: Duration| loop {
+                let position = ticks.next().await.unwrap();
+                if position >= cue {
+                    return position - cue;
+                }
+            };
+            // Generous, for a busy system.
+            let limit = Duration::from_millis(35);
+            assert!(first_past(cues[0]).await < limit);
+            assert!(first_past(cues[1]).await < limit);
+            assert!(player.seek(Duration::from_millis(4900)));
+            assert!(first_past(cues[2]).await < limit);
+            assert!(first_past(cues[3]).await < limit);
+        });
     }
 
     #[test]

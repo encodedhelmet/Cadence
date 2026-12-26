@@ -64,8 +64,10 @@ fn wide(state: &State) -> Element<'_, Message> {
 /// Two rows: track and transport, then the slider and the modes.
 fn compact(state: &State, narrow: bool) -> Element<'_, Message> {
     let spacing = theme::spacing();
-    let top = widget::row::with_capacity(2)
+    let top = widget::row::with_capacity(3)
         .push(widget::container(track(state, 40.0)).width(Length::Fill))
+        // The slider needs the room more than the title does.
+        .push_maybe(narrow.then(|| lyrics(state, narrow)))
         .push(transport(state, narrow))
         .spacing(spacing.space_xs)
         .align_y(Alignment::Center);
@@ -216,7 +218,18 @@ fn seek(state: &State) -> Element<'_, Message> {
         .into()
 }
 
-/// Shuffle, repeat and mute.
+/// Opens and closes the lyrics.
+fn lyrics(state: &State, narrow: bool) -> Element<'_, Message> {
+    toggle(
+        icons::lyrics(),
+        fl!("lyrics"),
+        state.lyrics.open,
+        button_metrics(narrow).0,
+        Message::ToggleLyrics,
+    )
+}
+
+/// Shuffle, repeat and mute, and lyrics if there is room.
 fn modes(state: &State, narrow: bool) -> Element<'_, Message> {
     let (padding, spacing) = button_metrics(narrow);
     let playback = &state.playback;
@@ -235,7 +248,8 @@ fn modes(state: &State, narrow: bool) -> Element<'_, Message> {
     } else {
         fl!("mute")
     };
-    widget::row::with_capacity(3)
+    widget::row::with_capacity(4)
+        .push_maybe((!narrow).then(|| lyrics(state, narrow)))
         .push(toggle(
             widget::icon::from_name(icons::SHUFFLE).handle(),
             shuffle,

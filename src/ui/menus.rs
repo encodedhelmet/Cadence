@@ -114,6 +114,10 @@ pub fn header(state: &State, width: f32) -> Element<'static, Message> {
             (state.scan != crate::model::ScanStatus::Scanning).then_some(Message::Rescan),
         ),
     ];
+    let settings = item(
+        fl!("settings"),
+        Some(Message::ToggleContext(ContextPage::Settings)),
+    );
     let about = item(
         fl!("about"),
         Some(Message::ToggleContext(ContextPage::About)),
@@ -123,13 +127,13 @@ pub fn header(state: &State, width: f32) -> Element<'static, Message> {
         let mut children = library;
         children.push(folder(fl!("sort"), sort(state)));
         children.push(divider());
-        children.push(about);
+        children.extend([settings, about]);
         return icon_menu(icons::MENU, fl!("menu"), children, NARROW_HEADER_WIDTH);
     }
 
     let mut children = library;
     children.push(divider());
-    children.push(about);
+    children.extend([settings, about]);
     let root = |label: String, children| {
         Tree::with_children(RcElementWrapper::new(menu::root(label).into()), children)
     };

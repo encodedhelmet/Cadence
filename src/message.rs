@@ -6,6 +6,7 @@ use crate::config::Config;
 use crate::covers::Loaded;
 use crate::export::{self, Exported};
 use crate::import;
+use crate::lyrics::Lyrics;
 use crate::model::{ContextPage, Page, PlaylistId, SortKey, Track, TrackId};
 use crate::player::PlayerEvent;
 use cosmic::widget::{ToastId, image};
@@ -30,6 +31,7 @@ pub enum Message {
     SeekPreview(f64),
     /// The seek slider was released.
     SeekCommit,
+    SeekTo(Duration),
     SetVolume(f64),
     ToggleMute,
     ToggleShuffle,
@@ -49,6 +51,16 @@ pub enum Message {
     Rescan,
     /// These rows, or albums, are in view.
     Scrolled(Range<usize>),
+
+    // Lyrics
+    ToggleLyrics,
+    /// Look for them again.
+    RetryLyrics,
+    /// The user scrolled them by hand.
+    LyricsScrolled,
+    /// Keep the current line in view again.
+    FollowLyrics,
+    SetLyricsOnline(bool),
 
     // Playlists
     NewPlaylistDialog(Vec<TrackId>),
@@ -83,6 +95,8 @@ pub enum Message {
     ArtLoaded(TrackId, Option<image::Handle>),
     /// Covers for the lists.
     CoversLoaded(Loaded),
+    /// The lyrics of the current track, for the request with this number.
+    LyricsLoaded(u64, Result<Option<Lyrics>, String>),
     Player(PlayerEvent),
     /// Periodic position report.
     Tick(Duration),

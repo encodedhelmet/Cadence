@@ -12,6 +12,8 @@ pub struct Config {
     pub repeat: RepeatMode,
     pub sort: SortKey,
     pub sort_descending: bool,
+    /// Whether to look for lyrics online too.
+    pub lyrics_online: bool,
 }
 
 impl Default for Config {
@@ -22,6 +24,7 @@ impl Default for Config {
             repeat: RepeatMode::default(),
             sort: SortKey::default(),
             sort_descending: false,
+            lyrics_online: true,
         }
     }
 }
