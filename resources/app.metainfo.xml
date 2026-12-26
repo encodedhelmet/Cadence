@@ -6,7 +6,13 @@
   <name>Cadence</name>
   <summary>Play the music in your music folder</summary>
   <description>
-    <p>Cadence plays the music in your music folder, shows the metadata of each track, and keeps playlists.</p>
+    <p>Cadence is a music player for the COSMIC desktop. It plays the files in your music folder and follows your theme.</p>
+    <ul>
+      <li>Browse by song, album or artist, and search as you type</li>
+      <li>Create playlists, and shuffle or repeat what you play</li>
+      <li>Line up tracks in the queue</li>
+      <li>See the metadata of each track, from composer to sample rate</li>
+    </ul>
   </description>
   <url type="homepage">https://github.com/encodedhelmet/Cadence</url>
   <url type="vcs-browser">https://github.com/encodedhelmet/Cadence</url>
