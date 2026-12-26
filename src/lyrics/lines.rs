@@ -16,8 +16,8 @@ pub struct Draft {
     pub end: Option<u64>,
     text: String,
     words: Vec<DraftWord>,
-    /// Some of the text has no time of its own.
-    incomplete: bool,
+    /// The line had a singer's marker for certain, which is not part of the text.
+    pub marked: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -68,13 +68,12 @@ impl Draft {
         }
         let from = self.text.len();
         self.text.push_str(word);
-        match start {
-            Some(start) => self.words.push(DraftWord {
+        if let Some(start) = start {
+            self.words.push(DraftWord {
                 text: from..self.text.len(),
                 start,
                 end,
-            }),
-            None => self.incomplete = true,
+            });
         }
         self.end = None;
         if text.ends_with(char::is_whitespace) {
@@ -85,13 +84,68 @@ impl Draft {
     fn has_word_times(&self) -> bool {
         // A single "word" with a space in it is a line whose end is known.
         let line = self.words.len() == 1 && self.text.trim_end().contains(' ');
-        !self.incomplete && !line && self.words.is_sorted_by_key(|word| word.start)
+        !line && self.is_complete() && self.words.is_sorted_by_key(|word| word.start)
+    }
+
+    /// Whether all of the text belongs to a word with a time.
+    fn is_complete(&self) -> bool {
+        let starts = self.words.iter().map(|word| word.text.start);
+        let ends = self.words.iter().map(|word| word.text.end);
+        let mut gaps = [0].into_iter().chain(ends);
+        starts.chain([self.text.len()]).all(|start| {
+            gaps.next()
+                .is_some_and(|end| self.text[end..start].trim().is_empty())
+        })
+    }
+
+    /// Takes a singer's marker away, and with it the word that it was.
+    fn remove_marker(&mut self) {
+        let Some(rest) = after_marker(&self.text) else {
+            return;
+        };
+        let removed = self.text.len() - rest.len();
+        self.text.drain(..removed);
+        self.words.retain_mut(|word| {
+            word.text.start = word.text.start.saturating_sub(removed);
+            word.text.end = word.text.end.saturating_sub(removed);
+            !word.text.is_empty()
+        });
+    }
+}
+
+/// What follows the marker of a singer, such as `v1:`, at the start of a line.
+pub fn after_marker(text: &str) -> Option<&str> {
+    let (number, rest) = text.trim_start().strip_prefix('v')?.split_once(':')?;
+    let is_number = (1..=4).contains(&number.len()) && number.bytes().all(|b| b.is_ascii_digit());
+    is_number.then(|| rest.trim_start())
+}
+
+/// The voices in the background, which some formats write as `[bg: text]`.
+pub fn background(text: &str) -> Option<&str> {
+    text.trim().strip_prefix("[bg:")?.strip_suffix(']')
+}
+
+/// A line may really begin with `v1:`, so this takes such markers away only if one is certain or
+/// at least half of the lines have them.
+fn remove_markers(drafts: &mut [Draft]) {
+    let timed = drafts.iter().any(|draft| draft.start.is_some());
+    let shown = drafts
+        .iter()
+        .filter(|draft| !draft.text.is_empty() && (draft.start.is_some() || !timed));
+    let (marked, others): (Vec<_>, Vec<_>) =
+        shown.partition(|draft| after_marker(&draft.text).is_some());
+    if marked.len() < others.len() && !drafts.iter().any(|draft| draft.marked) {
+        return;
+    }
+    for draft in drafts.iter_mut().filter(|draft| !draft.marked) {
+        draft.remove_marker();
     }
 }
 
 /// Sorts the lines, and fills in the ends that are missing. If any line is timed, only those are
 /// kept. Returns nothing if there is no text at all.
 pub fn finish(mut drafts: Vec<Draft>, duration: Option<Duration>) -> Vec<Line> {
+    remove_markers(&mut drafts);
     for draft in &mut drafts {
         if !draft.has_word_times() {
             draft.words.clear();

@@ -148,6 +148,24 @@ async fn answers_are_saved_but_failures_are_not() {
     assert_eq!(fixture.requests(), 0, "a miss is remembered");
 }
 
+#[tokio::test]
+async fn markers_of_singers_are_hidden_in_every_source() {
+    let text = "[00:01]v1: Red kite\n[00:02]v2: Blue boat";
+    let shown = |source| [source, "1000-2000 Red kite", "2000-200000 Blue boat"];
+    let fixture = Fixture::new();
+    fixture.write("song.lrc", text);
+    assert_eq!(fixture.load(false, None).await.unwrap(), shown("local"));
+
+    let fixture = Fixture::new();
+    let online = fixture.load(true, Some(text)).await.unwrap();
+    assert_eq!(online, shown("LRCLIB"));
+    // What was saved still has the markers.
+    let saved = fs::read_dir(fixture.dir.path().join("cache")).unwrap();
+    let saved = saved.map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap());
+    assert!(saved.collect::<String>().contains("v1: Red kite"));
+    assert_eq!(fixture.load(false, None).await.unwrap(), shown("LRCLIB"));
+}
+
 #[test]
 fn old_lyrics_outlive_a_miss() {
     let query = Query {
@@ -206,6 +224,8 @@ fn finer_times_win_among_local_lyrics() {
     assert_eq!(text().as_deref(), Some("Beside"));
     tag("lyrics=[00:01]<00:01>Tag <00:02>words");
     assert_eq!(text().as_deref(), Some("Tag words"));
+    tag("LYRICS=[00:01]v1: <00:01>Red <00:02>kite");
+    assert_eq!(text().as_deref(), Some("Red kite"));
 }
 
 /// Asks the real service: `cargo test live -- --ignored --nocapture`

@@ -6,7 +6,7 @@
 //! what its users send, so nothing here may be trusted.
 
 use super::Line;
-use super::lines::{Draft, finish};
+use super::lines::{Draft, background, finish};
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -58,12 +58,15 @@ pub fn parse(text: &str, duration: Option<Duration>) -> Option<Vec<Line>> {
         let start = Some(line.start_ms?);
         let words = line.words.unwrap_or_default();
         let mut draft = if words.is_empty() {
-            Draft::new(start, &clean(line.text))
+            let text = clean(line.text);
+            Draft::new(start, background(&text).unwrap_or(&text))
         } else {
             // The words with the spaces between them make up the line.
             let mut draft = Draft::new(start, "");
-            for word in words {
-                draft.push(word.start_ms, word.end_ms, &clean(word.text));
+            let mut texts: Vec<_> = words.iter().map(|word| clean(word.text.clone())).collect();
+            remove_background(&mut texts);
+            for (word, text) in words.iter().zip(&texts) {
+                draft.push(word.start_ms, word.end_ms, text);
             }
             draft
         };
@@ -72,6 +75,23 @@ pub fn parse(text: &str, duration: Option<Duration>) -> Option<Vec<Line>> {
     });
     let lines = finish(drafts.collect(), duration);
     (!lines.is_empty()).then_some(lines)
+}
+
+/// Like `background`, for a line in pieces.
+fn remove_background(texts: &mut [String]) {
+    if background(&texts.concat()).is_none() {
+        return;
+    }
+    if let Some(first) = texts.first_mut()
+        && let Some(rest) = first.trim_start().strip_prefix("[bg:")
+    {
+        *first = rest.to_owned();
+        if let Some(last) = texts.last_mut()
+            && let Some(rest) = last.trim_end().strip_suffix(']')
+        {
+            *last = rest.to_owned();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -117,6 +137,53 @@ plain: |
         );
         assert_eq!(show_words(&lines[0]), ["1040-1500 I've", "1500-2000 been"]);
         assert!(lines[1..].iter().all(|line| line.words.is_empty()));
+    }
+
+    #[test]
+    fn hides_markers_of_singers() {
+        let text = "lines:
+- start_ms: 1000
+  end_ms: 2000
+  words:
+  - {text: 'v1: ', start_ms: 1000}
+  - {text: 'Red ', start_ms: 1200}
+  - {text: kite, start_ms: 1500}
+- start_ms: 1600
+  words:
+  - {text: '[bg: ', start_ms: 1600}
+  - {text: 'so ', start_ms: 1600}
+  - {text: high, start_ms: 1800}
+  - {text: ']', start_ms: 2500}
+- start_ms: 3000
+  words:
+  - {text: 'v2:'}
+  - {text: 'Blue ', start_ms: 3000}
+  - {text: boat, start_ms: 4000}
+- {text: 'v2: Green hill', start_ms: 5000}
+- start_ms: 6000
+  end_ms: 8000
+  words:
+  - {text: 'v1: One ', start_ms: 6000}
+  - {text: more, start_ms: 7000}
+";
+        let lines = parse(text, Some(Duration::from_secs(9))).unwrap();
+        assert_eq!(
+            show(&lines),
+            [
+                "1000-2000 Red kite",
+                "1600-3000 so high",
+                "3000-5000 Blue boat",
+                "5000-6000 Green hill",
+                "6000-8000 One more",
+            ]
+        );
+        assert_eq!(show_words(&lines[0]), ["1200-1500 Red", "1500-2000 kite"]);
+        assert_eq!(show_words(&lines[1]), ["1600-1800 so", "1800-2500 high"]);
+        assert_eq!(show_words(&lines[2]), ["3000-4000 Blue", "4000-5000 boat"]);
+        assert_eq!(show_words(&lines[4]), ["6000-7000 One", "7000-8000 more"]);
+        let text = "lines: [{text: 'v1: a', start_ms: 1}, {text: b, start_ms: 2}, \
+            {text: c, start_ms: 3}]";
+        assert_eq!(parse(text, None).unwrap()[0].text, "v1: a", "real text");
     }
 
     #[test]
