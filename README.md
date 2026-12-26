@@ -37,6 +37,25 @@ sudo dnf install ./cadence-*.x86_64.rpm
 
 On an atomic desktop, use `rpm-ostree install ./cadence-*.x86_64.rpm` and restart.
 
+### Debian, Ubuntu and Pop!\_OS (apt)
+
+For Debian 13, Ubuntu 24.04, Pop!\_OS 24.04 and later, on x86-64:
+
+```sh
+sudo apt install ./cadence_*_amd64.deb
+```
+
+Debian and Ubuntu do not package the COSMIC icon theme, so the package brings its own copy, which only Cadence uses.
+
+### Arch Linux (pacman)
+
+```sh
+sudo pacman -Syu
+sudo pacman -U ./cadence-*-x86_64.pkg.tar.zst
+```
+
+For AAC, ALAC, WMA and other formats, also install `gst-libav`.
+
 ### NixOS
 
 Try it without installing:
@@ -105,15 +124,21 @@ To run it without installing, use `just run`. Cadence plays your XDG music folde
 | --- | --- | --- |
 | Flatpak | `just flatpak` | `flatpak-builder`, `python3-aiohttp`, `python3-tomlkit`, and the Flathub remote |
 | RPM | `just rpm` | `rpm-build`, and `sudo dnf builddep packaging/rpm/cadence.spec` |
+| Debian | `just deb` | `sudo apt build-dep ./packaging`, and Rust 1.93 or later |
+| Arch Linux | `just arch` | `base-devel`, and the dependencies in `packaging/arch/PKGBUILD`, which `just arch --syncdeps` installs |
 | Nix | `nix build` | Nix with flakes enabled |
 
-`just flatpak` also installs the result for your user. `just rpm` packages the last commit, not uncommitted changes, and writes to `target/rpmbuild`.
+`just flatpak` also installs the result for your user. `just rpm`, `just deb` and `just arch` package the last commit, not uncommitted changes, and write to `target/rpmbuild`, `target/debian` and `target/arch`.
+
+If the `cargo` package of your Debian or Ubuntu release is too old, `apt build-dep` installs `rustup` instead. Run `rustup default stable` before you build. A package runs on the release that it was built on and on later ones, so the released one is built on Ubuntu 24.04.
+
+The `PKGBUILD` builds the commit that is checked out in the clone around it, not a downloaded release. You can also run `makepkg --syncdeps --install` in `packaging/arch`.
 
 ## Contribute
 
 Run `just check` and `just test` before you open a pull request. GitHub Actions runs both and builds every package.
 
-To release a version, set it in `Cargo.toml` and `packaging/rpm/cadence.spec`, merge that, then push a matching tag such as `v0.1.0`. The packages are built and attached to a new GitHub release. Built packages are never committed.
+To release a version, set it in `Cargo.toml`, `packaging/rpm/cadence.spec`, `packaging/debian/changelog` and `packaging/arch/PKGBUILD`, run `cargo check` to update `Cargo.lock`, merge that, then push a matching tag such as `v0.1.1`. The builds fail if these versions differ. The packages are built and attached to a new GitHub release. Built packages are never committed.
 
 ## License
 
