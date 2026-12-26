@@ -131,6 +131,8 @@ flatpak override --user --filesystem=/path/to/music:ro com.github.encodedhelmet.
 
 Open Cadence from your app library. It lists the music in your XDG music folder, usually `~/Music`, and in the folders inside it. After you add files, press the **Scan for music** button in the header.
 
+To rename or delete a playlist, right-click it in the sidebar.
+
 To play another folder, name it on the command line:
 
 ```sh

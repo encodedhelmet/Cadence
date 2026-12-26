@@ -18,7 +18,7 @@ use cosmic::app::{Core, CosmicFlags, Task};
 use cosmic::cosmic_config::{self, CosmicConfigEntry};
 use cosmic::iced::keyboard::{self, Key, key::Named};
 use cosmic::iced::{Event, Subscription, event, window};
-use cosmic::widget::{self, ContextDrawer, Toast, Toasts, about::About, icon, nav_bar};
+use cosmic::widget::{self, ContextDrawer, Toast, Toasts, about::About, icon, menu, nav_bar};
 use cosmic::{Application, ApplicationExt, Element};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -117,6 +117,10 @@ impl Application for App {
 
     fn nav_model(&self) -> Option<&nav_bar::Model> {
         Some(&self.nav)
+    }
+
+    fn nav_context_menu(&self) -> Option<Vec<menu::Tree<cosmic::Action<Message>>>> {
+        Some(ui::nav_context_menu(&self.nav))
     }
 
     fn on_nav_select(&mut self, id: nav_bar::Id) -> Task<Message> {
@@ -1499,6 +1503,39 @@ mod tests {
         f.send(Message::DialogConfirm);
         assert_eq!(f.app.state.page, Page::Songs);
         assert!(f.app.state.playlists.is_empty());
+    }
+
+    #[test]
+    fn playlists_that_are_not_open_are_edited() {
+        let mut f = Fixture::new("a");
+        for name in ["Open", "Other"] {
+            f.send(Message::NewPlaylistDialog(vec![f.id("a")]));
+            f.send(Message::DialogText(name.into()));
+            f.send(Message::DialogConfirm);
+        }
+        let ids: Vec<_> = f.app.state.playlists.iter().map(|p| p.id).collect();
+        f.send(Message::Open(Page::Playlist(ids[0])));
+        let names = |f: &Fixture| -> Vec<String> {
+            let entries = f.app.nav.iter().skip(4);
+            entries
+                .map(|entry| f.app.nav.text(entry).unwrap().to_owned())
+                .collect()
+        };
+
+        f.send(Message::RenamePlaylistDialog(ids[1]));
+        f.send(Message::DialogText("Renamed".into()));
+        f.send(Message::DialogConfirm);
+        assert_eq!(names(&f), ["Open", "Renamed"]);
+
+        f.send(Message::DeletePlaylistDialog(ids[1]));
+        f.send(Message::DialogCancel);
+        assert_eq!(names(&f), ["Open", "Renamed"]);
+
+        f.send(Message::DeletePlaylistDialog(ids[1]));
+        f.send(Message::DialogConfirm);
+        assert_eq!(names(&f), ["Open"]);
+        assert_eq!(f.app.state.page, Page::Playlist(ids[0]));
+        assert_eq!(f.app.nav.text(f.app.nav.active()), Some("Open"));
     }
 
     #[test]
