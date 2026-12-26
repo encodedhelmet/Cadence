@@ -2,3 +2,136 @@ app-title = Cadence
 app-comment = Play the music in your music folder
 app-keywords = music;audio;player;songs;playlist;
 repository = Repository
+
+# Pages
+songs = Songs
+albums = Albums
+artists = Artists
+queue = Queue
+back-to-albums = Back to albums
+back-to-artists = Back to artists
+unknown-album = Unknown album
+unknown-artist = Unknown artist
+
+# Counts and lengths
+track-count = { $count ->
+    [one] { $count } track
+   *[other] { $count } tracks
+}
+album-count = { $count ->
+    [one] { $count } album
+   *[other] { $count } albums
+}
+artist-count = { $count ->
+    [one] { $count } artist
+   *[other] { $count } artists
+}
+length-hours = { $hours } h { $minutes } min
+length-minutes = { $minutes } min
+length-seconds = { $seconds } s
+
+# Header
+menu = Menu
+library = Library
+sort = Sort
+ascending = Ascending
+descending = Descending
+about = About Cadence
+rescan = Scan for music
+scanning = Scanning for music
+search = Search
+search-placeholder = Search music
+
+# Track list
+play = Play
+shuffle = Shuffle
+clear-queue = Clear queue
+more-actions = More actions
+play-next = Play next
+add-to-queue = Add to queue
+add-to-playlist = Add to playlist
+remove-from-queue = Remove
+remove-from-playlist = Remove
+move-up = Move up
+move-down = Move down
+
+# Playback
+nothing-playing = Nothing playing
+pause = Pause
+previous = Previous track
+next = Next track
+seek = Position in track
+volume = Volume
+mute = Mute
+unmute = Unmute
+shuffle-on = Shuffle: on
+shuffle-off = Shuffle: off
+repeat-off = Repeat: off
+repeat-all = Repeat: all tracks
+repeat-one = Repeat: this track
+
+# Track details
+track-details = Track details
+track-missing = This track is no longer in your library.
+tags = Tags
+title = Title
+artist = Artist
+album = Album
+album-artist = Album artist
+composer = Composer
+genre = Genre
+year = Year
+track-number = Track
+disc-number = Disc
+number-of-total = { $number } of { $total }
+comment = Comment
+audio = Audio
+length = Length
+codec = Codec
+bitrate = Bitrate
+kilobits-per-second = { $rate } kbit/s
+sample-rate = Sample rate
+kilohertz = { $rate } kHz
+bit-depth = Bit depth
+bits = { $bits } bits
+channels = Channels
+mono = Mono
+stereo = Stereo
+file = File
+file-size = Size
+file-path = Location
+size-kilobytes = { $size } kB
+size-megabytes = { $size } MB
+
+# Playlists
+new-playlist = New playlist…
+new-playlist-title = New playlist
+new-playlist-body = { $count ->
+    [one] The track will be added to it.
+   *[other] { $count } tracks will be added to it.
+}
+rename-playlist = Rename playlist
+delete-playlist = Delete playlist
+delete-playlist-title = Delete playlist?
+delete-playlist-body = “{ $name }” will be deleted. The music files stay where they are.
+playlist-name = Playlist name
+create = Create
+rename = Rename
+delete = Delete
+cancel = Cancel
+
+# Placeholders
+scanning-title = Scanning for music
+scanning-body = Reading the tracks in { $folder }
+scan-failed-title = Music folder unavailable
+scan-failed-body = { $folder } could not be read: { $reason }
+empty-library-title = No music yet
+empty-library-body = Put music files in { $folder }, then scan again.
+empty-queue-title = The queue is empty
+empty-queue-body = Play a list, or choose “Add to queue” from a track's menu.
+empty-playlist-title = This playlist is empty
+empty-playlist-body = Choose “Add to playlist” from a track's menu to fill it.
+no-results-title = No results
+no-results-body = Nothing here matches “{ $query }”.
+nothing-here-title = Nothing to show
+nothing-here-body = No tracks have the tags this page lists.
