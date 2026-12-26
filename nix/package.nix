@@ -5,6 +5,7 @@
   libcosmicAppHook,
   just,
   pkg-config,
+  aws-lc,
   glib,
   gst_all_1,
 }:
@@ -40,6 +41,8 @@ rustPlatform.buildRustPackage {
   ];
 
   buildInputs = [
+    # Nixpkgs keeps the aws-lc-sys crate from building its own copy.
+    aws-lc
     glib
     gst_all_1.gstreamer
     gst_all_1.gst-plugins-base
