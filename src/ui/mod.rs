@@ -2,42 +2,99 @@
 
 //! Views. Each is a pure function of `State`.
 
-use crate::fl;
+mod artwork;
+mod browse;
+mod details;
+mod dialogs;
+mod format;
+mod header;
+mod icons;
+mod menus;
+mod now_playing;
+mod placeholder;
+mod tracks;
+mod virtual_list;
+
 use crate::message::Message;
-use crate::model::State;
-use cosmic::Element;
-use cosmic::app::context_drawer::ContextDrawer;
-use cosmic::widget;
+use crate::model::{ContextPage, Page, State};
+use cosmic::iced::Padding;
+use cosmic::iced::core::text::{Ellipsize, EllipsizeHeightLimit, Wrapping};
+use cosmic::widget::{self, ContextDrawer, Text};
+use cosmic::{Element, Renderer, Theme, theme};
 
 /// The main content area.
-pub fn content(_state: &State) -> Element<'_, Message> {
-    widget::text::title1(fl!("app-title")).into()
+pub fn content(state: &State) -> Element<'_, Message> {
+    match state.page {
+        Page::Albums => browse::albums(state),
+        Page::Artists => browse::artists(state),
+        _ => tracks::view(state),
+    }
 }
 
 /// The now-playing bar at the bottom of the window.
-pub fn footer(_state: &State) -> Option<Element<'_, Message>> {
-    None
+pub fn footer(state: &State) -> Option<Element<'_, Message>> {
+    Some(now_playing::view(state))
 }
 
-pub fn header_start(_state: &State) -> Vec<Element<'_, Message>> {
-    Vec::new()
+pub fn header_start(state: &State) -> Vec<Element<'_, Message>> {
+    header::start(state)
 }
 
-pub fn header_end(_state: &State) -> Vec<Element<'_, Message>> {
-    Vec::new()
+pub fn header_end(state: &State) -> Vec<Element<'_, Message>> {
+    header::end(state)
 }
 
-pub fn dialog(_state: &State) -> Option<Element<'_, Message>> {
-    None
+pub fn dialog(state: &State) -> Option<Element<'_, Message>> {
+    dialogs::view(state)
 }
 
 pub fn context_drawer<'a>(
-    _state: &'a State,
+    state: &'a State,
     about: &'a widget::about::About,
 ) -> ContextDrawer<'a, Message> {
-    cosmic::app::context_drawer::about(
-        about,
-        |url| Message::LaunchUrl(url.to_string()),
-        Message::ToggleContext(crate::model::ContextPage::About),
-    )
+    let close = Message::ToggleContext(state.context_page.clone());
+    match &state.context_page {
+        ContextPage::About => widget::context_drawer(
+            widget::about(about, |url| Message::LaunchUrl(url.to_string())),
+            close,
+        ),
+        ContextPage::TrackDetails(id) => {
+            widget::context_drawer(details::view(state, id.as_ref()), close)
+                .title(crate::fl!("track-details"))
+        }
+    }
+}
+
+/// Keep text on one line and mark where it is cut off.
+fn ellipsized(text: Text<'_, Theme, Renderer>) -> Text<'_, Theme, Renderer> {
+    text.wrapping(Wrapping::None)
+        .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)))
+}
+
+/// An icon button whose label is shown as a tooltip and read by screen readers.
+fn icon_button<'a>(
+    icon: &'static str,
+    label: String,
+    message: Option<Message>,
+) -> widget::IconButton<'a, Message> {
+    widget::button::icon(widget::icon::from_name(icon))
+        .name(label.clone())
+        .tooltip(label)
+        .on_press_maybe(message)
+}
+
+/// The style of a list row that can be pressed.
+fn row_class() -> theme::Button {
+    theme::Button::ListItem(theme::active().cosmic().corner_radii.radius_s)
+}
+
+/// Space around a page. The window already has a margin of its own.
+fn page_padding() -> Padding {
+    let spacing = theme::spacing();
+    Padding::ZERO.top(spacing.space_xxs).left(spacing.space_xxs)
+}
+
+/// Keeps rows clear of the scrollbar, which is drawn above the content.
+fn scroll_gutter() -> Padding {
+    Padding::ZERO.right(20.0)
 }

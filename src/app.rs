@@ -219,15 +219,6 @@ impl Application for App {
                     self.seek(position);
                 }
             }
-            Message::SeekBy(seconds) => {
-                let offset = Duration::from_secs(seconds.unsigned_abs());
-                let position = self.state.playback.position;
-                self.seek(if seconds < 0 {
-                    position.saturating_sub(offset)
-                } else {
-                    position.saturating_add(offset)
-                });
-            }
             Message::SetVolume(volume) => {
                 if volume.is_finite() {
                     self.state.playback.volume = volume.clamp(0.0, 1.0);
