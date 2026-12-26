@@ -229,6 +229,26 @@ pub fn embedded_art(path: &Path) -> Vec<Vec<u8>> {
         .collect()
 }
 
+/// The lyrics in the tags of a file. Some programs write timed ones to a field of their own.
+pub fn lyrics(path: &Path) -> Vec<String> {
+    const OTHER_KEYS: [&str; 3] = ["SYNCEDLYRICS", "UNSYNCEDLYRICS", "UNSYNCED LYRICS"];
+    let Ok(file) = parse(path, false) else {
+        return Vec::new();
+    };
+    let items = file.tags().iter().flat_map(Tag::items);
+    items
+        .filter(|item| match item.key() {
+            ItemKey::Lyrics => true,
+            ItemKey::Unknown(key) => OTHER_KEYS
+                .iter()
+                .any(|other| key.eq_ignore_ascii_case(other)),
+            _ => false,
+        })
+        .filter_map(|item| item.value().text())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// The cover images in a directory, the best first. Each is only read when it is reached.
 pub fn folder_art(dir: &Path) -> impl Iterator<Item = Vec<u8>> + use<> {
     const STEMS: [&str; 3] = ["cover", "folder", "front"];
