@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Which line and word of the lyrics is being sung, and where the breaks are.
+//! Which line of the lyrics is being sung, when its words are, and where the breaks are.
 
-use crate::lyrics::{Line, Lyrics, Word};
+use crate::lyrics::{BREAK, Line, Lyrics, Word};
 use std::ops::Range;
 use std::time::Duration;
 
 /// A word stays marked until the next one if there is no longer pause between them.
 const SHORT_PAUSE: Duration = Duration::from_millis(500);
-/// A pause of this length between lines is shown as a break.
-const BREAK: Duration = Duration::from_secs(4);
 
 /// What the view shows below each other for timed lyrics.
 #[derive(Debug, PartialEq, Eq)]
@@ -56,14 +54,6 @@ impl Current {
     }
 }
 
-/// Where a word is in relation to the position.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Moment {
-    Past,
-    Now,
-    Coming,
-}
-
 /// The lines, and the breaks before, between and after them. `duration` is that of the track.
 pub fn rows(lines: &[Line], duration: Option<Duration>) -> Vec<Row<'_>> {
     let mut rows = Vec::with_capacity(lines.len() + 2);
@@ -103,9 +93,9 @@ pub fn current_rows(rows: &[Row], position: Duration) -> Option<Current> {
     Some(Current { rows, latest })
 }
 
-/// The line in pieces of one word each, with the white space and punctuation around it. There is
-/// only one piece, which is being sung, if the source has no times for words.
-pub fn pieces(line: &Line, position: Duration) -> Vec<(&str, Moment)> {
+/// The line in pieces of one word each, with the white space and punctuation around it, and when
+/// each is sung. If the source has no times for words, there is only one piece without a time.
+pub fn pieces(line: &Line) -> Vec<(&str, Option<Range<Duration>>)> {
     let words = words(line);
     let starts = words.iter().skip(1).map(|word| word.text.start);
     let ends = starts.clone().chain([line.text.len()]);
@@ -113,20 +103,12 @@ pub fn pieces(line: &Line, position: Duration) -> Vec<(&str, Moment)> {
         .chain(starts)
         .zip(ends)
         .map(|(start, end)| line.text.get(start..end));
-    let pieces = texts.zip(&words).map(|(text, word)| {
-        let moment = if position < word.time.start {
-            Moment::Coming
-        } else if position < word.time.end {
-            Moment::Now
-        } else {
-            Moment::Past
-        };
-        Some((text?, moment))
-    });
-    pieces
+    texts
+        .zip(&words)
+        .map(|(text, word)| Some((text?, Some(word.time.clone()))))
         .collect::<Option<Vec<_>>>()
         .filter(|pieces| !pieces.is_empty())
-        .unwrap_or_else(|| vec![(&line.text, Moment::Past)])
+        .unwrap_or_else(|| vec![(&line.text, None)])
 }
 
 /// All moments at which another row or word becomes current, in order.
@@ -318,8 +300,7 @@ mod tests {
     }
 
     #[test]
-    fn pieces_follow_the_words() {
-        use Moment::{Coming, Now, Past};
+    fn pieces_have_the_times_of_the_words() {
         let word = |text, time: Range<u64>| Word {
             text,
             time: ms(time.start)..ms(time.end),
@@ -333,16 +314,13 @@ mod tests {
             ],
             ..line("“a, b c”", 0..4000)
         };
-        let at = |at| pieces(&line, ms(at)).into_iter().map(|(_, moment)| moment);
-        let texts: Vec<_> = pieces(&line, ms(0)).iter().map(|(text, _)| *text).collect();
-        assert_eq!(texts, ["“a, ", "b ", "c”"]);
-        assert!(at(50).eq([Coming; 3]));
-        assert!(at(150).eq([Now, Coming, Coming]));
-        // A short pause does not end a word, but a long one does.
-        assert!(at(300).eq([Now, Coming, Coming]));
-        assert!(at(400).eq([Past, Now, Coming]));
-        assert!(at(1000).eq([Past, Past, Coming]));
-        assert!(at(3000).eq([Past; 3]));
+        let expected = [
+            // A short pause does not end a word, but a long one does.
+            ("“a, ", Some(ms(100)..ms(400))),
+            ("b ", Some(ms(400)..ms(500))),
+            ("c”", Some(ms(2000)..ms(2100))),
+        ];
+        assert_eq!(pieces(&line), expected);
     }
 
     #[test]
@@ -357,9 +335,9 @@ mod tests {
             time: ms(700)..ms(800),
         }];
         assert_eq!(cues(&lyrics), [0, 600, 700, 800, 900].map(ms));
-        let whole = [("a b", Moment::Past)];
-        assert_eq!(pieces(&lyrics.lines[0], ms(100)), whole);
-        assert_eq!(pieces(&lyrics.lines[1], ms(750)), [("c d", Moment::Now)]);
+        assert_eq!(pieces(&lyrics.lines[0]), [("a b", None)]);
+        let word = ("c d", Some(ms(700)..ms(800)));
+        assert_eq!(pieces(&lyrics.lines[1]), [word]);
     }
 
     #[test]

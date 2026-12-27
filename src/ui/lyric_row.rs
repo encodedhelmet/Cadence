@@ -3,11 +3,13 @@
 //! A line of timed lyrics, or a break between lines.
 //!
 //! It is always laid out as large as it gets while it is sung, and only drawn smaller at other
-//! times. So the text never wraps differently and nothing around it moves. Words change their color
-//! within the same laid out text for the same reason. All changes are gradual, and take place here
-//! rather than in the application to need no messages.
+//! times. So the text never wraps differently and nothing around it moves. Light passes over the
+//! words within the same laid out text for the same reason. All of this takes place here for each
+//! frame, rather than in the application, to be smooth and to need no messages.
 
+use super::follow;
 use super::lyric_timing::is_right_to_left;
+use super::motion::{self, Clock, Playhead, Spring};
 use cosmic::iced::advanced::graphics::text::Paragraph;
 use cosmic::iced::advanced::layout::{Limits, Node};
 use cosmic::iced::advanced::renderer::{Quad, Renderer as _};
@@ -22,16 +24,26 @@ use cosmic::iced::{
 };
 use cosmic::widget::Id;
 use cosmic::{Element, Renderer, Theme, font};
+use std::f32::consts::TAU;
+use std::ops::Range;
 use std::time::{Duration, Instant};
 
 /// The size of a row that is not being sung, as a part of its full size.
 const SMALL: f32 = 0.84;
-/// How long it takes to make about two thirds of a change.
-const EASING: Duration = Duration::from_millis(80);
-/// Without a frame for this long, a change starts anew.
-const LONGEST_FRAME: Duration = Duration::from_millis(33);
+/// How visible words of the current line are before they are sung.
+pub const COMING: f32 = 0.54;
+/// A line that has been sung steps back more slowly than the next one, which moves with the view,
+/// comes forward.
+const LEAVING: f32 = 5.0;
 /// Changes end when this close.
-const CLOSE: f32 = 0.02;
+const CLOSE: f32 = 0.004;
+/// The light over the words lags by this many seconds to be smooth, and so sets out as much
+/// earlier.
+const LAG: f32 = 0.06;
+/// The width of the edge of the light, as a part of the text size, and of the steps it has.
+const EDGE: f32 = 1.4;
+const EDGE_STEP: f32 = 4.0;
+const SHADES: f32 = 32.0;
 /// Lines of text fade out over this distance to the edges of the view, but at most this part of it.
 const FADE: f32 = 56.0;
 const LARGEST_FADE: f32 = 0.2;
@@ -39,27 +51,27 @@ const LINE_HEIGHT: f32 = 1.25;
 /// For the dots of a break, as parts of the text size.
 const DOT: f32 = 0.34;
 const DOT_GAP: f32 = 0.26;
-
-/// How a part of a row is colored.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Shade {
-    pub opacity: f32,
-    /// How much of the accent color to use instead of that of text.
-    pub accent: f32,
-}
+/// They fill up during a break.
+const DOTS: usize = 3;
+/// They grow and shrink by this part of their size, once in this many seconds.
+const PULSE: f32 = 0.12;
+const PULSE_TIME: f32 = 2.4;
+/// How many seconds before the end of the break they begin to vanish.
+const VANISH: f32 = 0.5;
 
 pub enum Content<'a> {
-    /// The pieces of a line, each with a shade of its own.
-    Text(Vec<&'a str>),
-    /// One dot for each shade.
-    Dots,
+    /// The pieces of a line, and when each is sung. Those without a time light up with the line.
+    Text(Vec<(&'a str, Option<Range<Duration>>)>),
+    /// Dots for a break between these times.
+    Dots(Range<Duration>),
 }
 
 pub struct LyricRow<'a, Message> {
     id: Id,
     content: Content<'a>,
-    shades: Vec<Shade>,
-    large: bool,
+    sung: bool,
+    opacity: f32,
+    playhead: Playhead,
     size: f32,
     padding: [f32; 2],
     /// Drawn below, in the size of the row. Takes the input.
@@ -70,36 +82,51 @@ pub struct LyricRow<'a, Message> {
 struct State {
     pieces: Vec<String>,
     paragraph: Paragraph,
-    /// What is drawn, on the way to what was asked for. Empty before the first frame.
-    shades: Vec<Shade>,
-    /// From 0 to 1.
-    largeness: f32,
+    clock: Clock,
+    /// In seconds.
+    position: f32,
+    /// From 0 to 1, for how large and bright the row is. `None` before the first frame.
+    sung: Option<Spring>,
+    /// How visible it is while not sung.
+    opacity: Spring,
+    /// How many pieces the light has passed.
+    lit: f32,
     last_frame: Option<Instant>,
 }
 
 impl<'a, Message> LyricRow<'a, Message> {
-    /// There has to be a shade for each piece of the content.
     pub fn new(
         id: Id,
         content: Content<'a>,
-        shades: Vec<Shade>,
         size: f32,
         base: impl Into<Element<'a, Message>>,
     ) -> Self {
         Self {
             id,
             content,
-            shades,
-            large: false,
+            sung: false,
+            opacity: 1.0,
+            playhead: Playhead::default(),
             size,
             padding: [0.0; 2],
             base: base.into(),
         }
     }
 
-    /// Whether to show it in its full size.
-    pub fn large(mut self, large: bool) -> Self {
-        self.large = large;
+    /// Whether to show it large and bright.
+    pub fn sung(mut self, sung: bool) -> Self {
+        self.sung = sung;
+        self
+    }
+
+    /// How visible it is while not sung.
+    pub fn opacity(mut self, opacity: f32) -> Self {
+        self.opacity = opacity;
+        self
+    }
+
+    pub fn playhead(mut self, playhead: Playhead) -> Self {
+        self.playhead = playhead;
         self
     }
 
@@ -113,9 +140,9 @@ impl<'a, Message> LyricRow<'a, Message> {
         match &self.content {
             Content::Text(pieces) => pieces
                 .iter()
-                .find(|piece| piece.contains(char::is_alphabetic))
-                .is_some_and(|piece| is_right_to_left(piece)),
-            Content::Dots => false,
+                .find(|(piece, _)| piece.contains(char::is_alphabetic))
+                .is_some_and(|(piece, _)| is_right_to_left(piece)),
+            Content::Dots(_) => false,
         }
     }
 
@@ -139,7 +166,7 @@ impl<'a, Message> LyricRow<'a, Message> {
         };
         if state.pieces != pieces {
             // Another line, so there is nothing to change gradually.
-            state.shades.clear();
+            state.sung = None;
             state.pieces = pieces.iter().map(ToString::to_string).collect();
         } else {
             match state.paragraph.compare(text.with_content(())) {
@@ -155,35 +182,100 @@ impl<'a, Message> LyricRow<'a, Message> {
         state.paragraph = Paragraph::with_spans(text.with_content(spans.as_slice()));
     }
 
-    /// Comes closer to what was asked for. Returns whether there is something left to change.
+    /// Moves on to the time of a frame. Returns whether there has to be another one.
     fn step(&self, state: &mut State, now: Instant) -> bool {
-        let large = if self.large { 1.0 } else { 0.0 };
-        if state.shades.len() != self.shades.len() {
-            state.shades.clone_from(&self.shades);
-            state.largeness = large;
-        }
-        let frame = state.last_frame.map_or(LONGEST_FRAME / 2, |last| {
-            now.saturating_duration_since(last).min(LONGEST_FRAME)
-        });
-        let part = 1.0 - (-frame.as_secs_f32() / EASING.as_secs_f32()).exp();
-        let mut changing = false;
-        let mut approach = |value: &mut f32, target: f32| {
-            let distance = target - *value;
-            if distance.abs() <= CLOSE {
-                *value = target;
-            } else {
-                *value += distance * part;
-                changing = true;
-            }
+        let position = state.clock.at(self.playhead, now);
+        state.position = position;
+        let sung = if self.sung { 1.0 } else { 0.0 };
+        let lit = match &self.content {
+            Content::Text(pieces) => light(pieces, position + LAG),
+            Content::Dots(_) => 0.0,
         };
-        approach(&mut state.largeness, large);
-        for (shade, target) in state.shades.iter_mut().zip(&self.shades) {
-            approach(&mut shade.opacity, target.opacity);
-            approach(&mut shade.accent, target.accent);
+        let Some(spring) = &mut state.sung else {
+            state.sung = Some(Spring::resting(sung));
+            state.opacity = Spring::resting(self.opacity);
+            state.lit = lit;
+            state.last_frame = None;
+            return self.is_live(position);
+        };
+        let time = motion::frame(state.last_frame, now);
+        let stiffness = if self.sung {
+            follow::STIFFNESS
+        } else {
+            LEAVING
+        };
+        spring.step(sung, stiffness, time);
+        state.opacity.step(self.opacity, LEAVING, time);
+        let mut moving = spring.settle(sung, CLOSE, CLOSE * 10.0);
+        moving |= state.opacity.settle(self.opacity, CLOSE, CLOSE * 10.0);
+        if (state.lit - lit).abs() <= CLOSE {
+            state.lit = lit;
+        } else {
+            state.lit += (lit - state.lit) * (1.0 - (-time / LAG).exp());
+            moving = true;
         }
-        state.last_frame = changing.then_some(now);
-        changing
+        moving |= self.is_live(position);
+        state.last_frame = moving.then_some(now);
+        moving
     }
+
+    /// Whether what it shows changes with the position now.
+    fn is_live(&self, position: f32) -> bool {
+        let is_in = |time: &Range<Duration>| {
+            (time.start.as_secs_f32() - LAG..time.end.as_secs_f32()).contains(&position)
+        };
+        self.sung
+            && self.playhead.playing
+            && match &self.content {
+                Content::Text(pieces) => pieces
+                    .iter()
+                    .filter_map(|(_, time)| time.as_ref())
+                    .any(is_in),
+                Content::Dots(time) => is_in(time),
+            }
+    }
+}
+
+/// How many pieces have been sung at a position in seconds, with the part of the one being sung.
+fn light(pieces: &[(&str, Option<Range<Duration>>)], position: f32) -> f32 {
+    let mut lit = 0.0;
+    for (_, time) in pieces {
+        let part = time.as_ref().map_or(1.0, |time| part(time, position));
+        lit += part;
+        if part < 1.0 {
+            break;
+        }
+    }
+    lit
+}
+
+/// How much of a time is over, from 0 to 1.
+fn part(time: &Range<Duration>, position: f32) -> f32 {
+    let (start, end) = (time.start.as_secs_f32(), time.end.as_secs_f32());
+    if position >= end {
+        1.0
+    } else {
+        ((position - start) / (end - start)).clamp(0.0, 1.0)
+    }
+}
+
+/// Starts and ends gently, from 0 to 1.
+fn smooth(part: f32) -> f32 {
+    let part = part.clamp(0.0, 1.0);
+    part * part * (3.0 - 2.0 * part)
+}
+
+/// How bright a dot is at a position in seconds, and its size as a part of the usual one.
+fn dot(index: usize, time: &Range<Duration>, position: f32) -> (f32, f32) {
+    let left = time.end.as_secs_f32() - position;
+    // All are full when they begin to vanish.
+    let full = time.end.saturating_sub(Duration::from_secs_f32(VANISH));
+    let filled = part(&(time.start..full.max(time.start)), position) * DOTS as f32;
+    let bright = smooth(filled - index as f32);
+    // Begins at the usual size.
+    let passed = (position - time.start.as_secs_f32()).max(0.0);
+    let pulse = 1.0 + PULSE * (passed / PULSE_TIME * TAU).sin();
+    (bright, pulse * smooth(left / VANISH))
 }
 
 /// How visible a line of text is, going by how far it is from leaving the view.
@@ -195,30 +287,93 @@ fn fade(bounds: Rectangle, viewport: &Rectangle) -> f32 {
     part * part
 }
 
-/// Where the glyphs of a piece are, with those of the pieces after it for as long as `same`.
-fn piece_bounds(paragraph: &Paragraph, same: impl Fn(usize) -> bool) -> Vec<Rectangle> {
-    let mut bounds: Vec<Rectangle> = Vec::new();
+/// Glyphs of one piece next to each other.
+struct Segment {
+    piece: usize,
+    bounds: Rectangle,
+    right_to_left: bool,
+}
+
+/// In the order in which they are read.
+fn segments(paragraph: &Paragraph) -> Vec<Segment> {
+    let mut segments: Vec<Segment> = Vec::new();
     for run in paragraph.buffer().layout_runs() {
         let mut open = false;
         for glyph in run.glyphs {
-            if !same(glyph.metadata) {
-                open = false;
-                continue;
-            }
-            let glyph = Rectangle {
+            let (piece, right_to_left) = (glyph.metadata, glyph.level.is_rtl());
+            let bounds = Rectangle {
                 x: glyph.x,
                 y: run.line_top,
                 width: glyph.w,
                 height: run.line_height,
             };
-            match bounds.last_mut().filter(|_| open) {
-                Some(last) => *last = last.union(&glyph),
-                None => bounds.push(glyph),
+            match segments
+                .last_mut()
+                .filter(|last| open && last.piece == piece && last.right_to_left == right_to_left)
+            {
+                Some(last) => last.bounds = last.bounds.union(&bounds),
+                None => segments.push(Segment {
+                    piece,
+                    bounds,
+                    right_to_left,
+                }),
             }
             open = true;
         }
     }
-    bounds
+    segments.sort_by_key(|segment| segment.piece);
+    segments
+}
+
+/// The parts of the text with how bright each is, from 0 to 1, when the light has passed `lit`
+/// pieces. Its edge is soft and `edge` wide, and goes on from one line of the text to the next.
+fn lit_parts(segments: &[Segment], lit: f32, edge: f32) -> Vec<(Rectangle, f32)> {
+    let width = |segments: &[Segment]| segments.iter().map(|s| s.bounds.width).sum::<f32>();
+    let total = width(segments);
+    // How far the light has come, if all lines of the text were one.
+    let passed = segments
+        .chunk_by(|a, b| a.piece == b.piece)
+        .map(|piece| width(piece) * (lit - piece[0].piece as f32).clamp(0.0, 1.0))
+        .sum::<f32>();
+    // Nothing is lit at the start, and everything at the end.
+    let front = passed * (total + edge) / total.max(1.0);
+
+    let mut parts: Vec<(Rectangle, f32)> = Vec::new();
+    let mut start = 0.0;
+    for segment in segments {
+        let bounds = segment.bounds;
+        let mut from = 0.0;
+        while from < bounds.width {
+            // All at once where there is no edge.
+            let to = if start + bounds.width <= front - edge || start + from >= front {
+                bounds.width
+            } else {
+                (from + EDGE_STEP).min(bounds.width)
+            };
+            let light = smooth((front - start - (from + to) / 2.0) / edge);
+            let light = (light * SHADES).round() / SHADES;
+            let part = Rectangle {
+                x: if segment.right_to_left {
+                    bounds.x + bounds.width - to
+                } else {
+                    bounds.x + from
+                },
+                width: to - from,
+                ..bounds
+            };
+            match parts.last_mut().filter(|(last, last_light)| {
+                let touches = (last.x + last.width - part.x).abs() < 0.01
+                    || (part.x + part.width - last.x).abs() < 0.01;
+                *last_light == light && last.y == part.y && touches
+            }) {
+                Some((last, _)) => *last = last.union(&part),
+                None => parts.push((part, light)),
+            }
+            from = to;
+        }
+        start += bounds.width;
+    }
+    parts
 }
 
 impl<Message> Widget<Message, Theme, Renderer> for LyricRow<'_, Message> {
@@ -248,10 +403,11 @@ impl<Message> Widget<Message, Theme, Renderer> for LyricRow<'_, Message> {
         let height = match &self.content {
             Content::Text(pieces) => {
                 let state = tree.state.downcast_mut::<State>();
-                self.shape(state, pieces, (width - 2.0 * horizontal).max(1.0));
+                let pieces: Vec<_> = pieces.iter().map(|(piece, _)| *piece).collect();
+                self.shape(state, &pieces, (width - 2.0 * horizontal).max(1.0));
                 state.paragraph.min_bounds().height
             }
-            Content::Dots => self.size * LINE_HEIGHT,
+            Content::Dots(_) => self.size * LINE_HEIGHT,
         };
         let size = Size::new(width, height + 2.0 * vertical);
         let base = self.base.as_widget_mut();
@@ -272,6 +428,8 @@ impl<Message> Widget<Message, Theme, Renderer> for LyricRow<'_, Message> {
     ) {
         if let Event::Window(window::Event::RedrawRequested(now)) = event
             && self.step(tree.state.downcast_mut::<State>(), *now)
+            // It moves on when it is back in view.
+            && layout.bounds().intersects(viewport)
         {
             shell.request_redraw();
         }
@@ -321,23 +479,31 @@ impl<Message> Widget<Message, Theme, Renderer> for LyricRow<'_, Message> {
             Color::from(cosmic.on_bg_color()),
             Color::from(cosmic.accent_text_color()),
         );
-        let color = |shade: Shade, visible: f32| {
-            let mix = |plain, accent| plain + (accent - plain) * shade.accent;
+        let sung = state
+            .sung
+            .map_or(if self.sung { 1.0 } else { 0.0 }, |sung| {
+                sung.value.clamp(0.0, 1.0)
+            });
+        let resting = state.sung.map_or(self.opacity, |_| state.opacity.value);
+        // For something that is lit from 0 to 1 while the row is sung.
+        let color = |light: f32, visible: f32| {
+            let mix = |from: f32, to: f32, part: f32| from + (to - from) * part;
+            // With a high contrast, all is equally visible. So the color has to tell.
+            let (opacity, accented) = if cosmic.is_high_contrast {
+                (1.0, light * sung)
+            } else {
+                (mix(resting, mix(COMING, 1.0, light), sung), 0.0)
+            };
             Color {
-                r: mix(plain.r, accent.r),
-                g: mix(plain.g, accent.g),
-                b: mix(plain.b, accent.b),
-                a: plain.a * shade.opacity * visible,
+                r: mix(plain.r, accent.r, accented),
+                g: mix(plain.g, accent.g, accented),
+                b: mix(plain.b, accent.b, accented),
+                a: plain.a * opacity * visible,
             }
-        };
-        let shades = if state.shades.len() == self.shades.len() {
-            &state.shades
-        } else {
-            &self.shades
         };
 
         let [vertical, horizontal] = self.padding;
-        let scale = SMALL + (1.0 - SMALL) * state.largeness;
+        let scale = SMALL + (1.0 - SMALL) * sung;
         // Keeps the start of the text and the middle of the row where they are.
         let right = self.is_right_to_left();
         let fixed = Point::new(
@@ -359,7 +525,7 @@ impl<Message> Widget<Message, Theme, Renderer> for LyricRow<'_, Message> {
             }
         };
         renderer.with_transformation(transformation, |renderer| match &self.content {
-            Content::Text(_) => {
+            Content::Text(pieces) => {
                 let paragraph = &state.paragraph;
                 let Size { width, height } = paragraph.min_bounds();
                 let left = if right { fixed.x - width } else { fixed.x };
@@ -377,32 +543,35 @@ impl<Message> Widget<Message, Theme, Renderer> for LyricRow<'_, Message> {
                         height: 0.0,
                         ..text
                     }) >= 1.0);
-                let is_even = shades.iter().all(|shade| *shade == shades[0]);
+                let is_even = sung == 0.0 || state.lit <= 0.0 || state.lit >= pieces.len() as f32;
+                let light = if state.lit > 0.0 { 1.0 } else { 0.0 };
                 if is_even && (lines <= 1 || is_inside) {
-                    if let Some(shade) = shades.first() {
-                        // With room for what sticks out of the lines.
-                        let clip = text.expand(self.size);
-                        let color = color(*shade, visible(text));
-                        renderer.fill_paragraph(paragraph, origin, color, clip);
-                    }
+                    // With room for what sticks out of the lines.
+                    let clip = text.expand(self.size);
+                    let color = color(light, visible(text));
+                    renderer.fill_paragraph(paragraph, origin, color, clip);
                     return;
                 }
-                let mut from = 0;
-                for pieces in shades.chunk_by(|a, b| a == b) {
-                    let range = from..from + pieces.len();
-                    from = range.end;
-                    for part in piece_bounds(paragraph, |piece| range.contains(&piece)) {
-                        let part = part + Vector::new(origin.x, origin.y);
-                        let color = color(pieces[0], visible(part));
-                        renderer.fill_paragraph(paragraph, origin, color, part);
-                    }
+                let lit = if is_even {
+                    light * pieces.len() as f32
+                } else {
+                    state.lit
+                };
+                for (part, light) in lit_parts(&segments(paragraph), lit, self.size * EDGE) {
+                    let part = part + Vector::new(origin.x, origin.y);
+                    renderer.fill_paragraph(paragraph, origin, color(light, visible(part)), part);
                 }
             }
-            Content::Dots => {
-                let size = self.size * DOT;
-                for (i, shade) in shades.iter().enumerate() {
+            Content::Dots(time) => {
+                let usual = self.size * DOT;
+                for i in 0..DOTS {
+                    let (light, part) = dot(i, time, state.position);
+                    let size = usual * part;
+                    if size <= 0.0 {
+                        continue;
+                    }
                     let dot = Rectangle {
-                        x: fixed.x + i as f32 * self.size * (DOT + DOT_GAP),
+                        x: fixed.x + i as f32 * self.size * (DOT + DOT_GAP) + (usual - size) / 2.0,
                         y: fixed.y - size / 2.0,
                         width: size,
                         height: size,
@@ -416,7 +585,7 @@ impl<Message> Widget<Message, Theme, Renderer> for LyricRow<'_, Message> {
                         snap: false,
                         ..Quad::default()
                     };
-                    renderer.fill_quad(quad, color(*shade, visible(dot)));
+                    renderer.fill_quad(quad, color(light, visible(dot)));
                 }
             }
         });
@@ -476,63 +645,138 @@ mod tests {
     use super::*;
     use cosmic::widget;
 
-    const FAINT: Shade = Shade {
-        opacity: 0.5,
-        accent: 0.0,
-    };
-    const CLEAR: Shade = Shade {
-        opacity: 1.0,
-        accent: 0.0,
-    };
+    fn ms(ms: u64) -> Duration {
+        Duration::from_millis(ms)
+    }
 
-    fn row<'a>(pieces: &[&'a str], shades: &[Shade]) -> LyricRow<'a, ()> {
-        let content = Content::Text(pieces.to_vec());
+    fn row<'a>(pieces: &[&'a str]) -> LyricRow<'a, ()> {
+        // Each takes a second.
+        let times = (0..).map(|i| Some(ms(i * 1000)..ms((i + 1) * 1000)));
+        let content = Content::Text(pieces.iter().copied().zip(times).collect());
         let base = widget::space::vertical();
-        LyricRow::new(Id::new("row"), content, shades.to_vec(), 30.0, base)
+        LyricRow::new(Id::new("row"), content, 30.0, base).opacity(0.5)
     }
 
     fn shape(state: &mut State, pieces: &[&str], width: f32) -> Size {
-        row(pieces, &[]).shape(state, pieces, width);
+        row(pieces).shape(state, pieces, width);
         state.paragraph.min_bounds()
+    }
+
+    fn at(position: u64, playing: bool) -> Playhead {
+        Playhead {
+            position: ms(position),
+            playing,
+        }
     }
 
     #[test]
     fn changes_are_gradual_and_end() {
         let (mut state, mut now) = (State::default(), Instant::now());
-        assert!(
-            !row(&["a", "b"], &[FAINT; 2]).step(&mut state, now),
-            "at once"
-        );
-        assert_eq!(
-            (state.shades.as_slice(), state.largeness),
-            (&[FAINT; 2][..], 0.0)
-        );
+        assert!(!row(&["a", "b"]).step(&mut state, now), "at once");
+        assert_eq!(state.sung, Some(Spring::resting(0.0)));
 
-        let sung = row(&["a", "b"], &[CLEAR, FAINT]).large(true);
+        let sung = row(&["a", "b"]).sung(true).playhead(at(1000, false));
         let mut frames = 0;
         while sung.step(&mut state, now) {
-            now += Duration::from_millis(16);
+            let before = state.sung.unwrap().value;
+            now += ms(16);
             frames += 1;
-            assert!(frames < 100, "never comes to rest");
-            assert!(state.shades[0].opacity > 0.5 && state.shades[1] == FAINT);
+            assert!(frames < 200, "never comes to rest");
+            assert!((0.0..=1.0).contains(&before));
         }
         assert!(frames > 5);
-        assert_eq!(
-            (state.shades.as_slice(), state.largeness),
-            (&[CLEAR, FAINT][..], 1.0)
-        );
+        assert_eq!(state.sung, Some(Spring::resting(1.0)));
+        assert!((state.lit - 1.0 - LAG).abs() < 0.001);
         assert_eq!(state.last_frame, None);
+    }
+
+    #[test]
+    fn light_moves_on_between_reports() {
+        let (mut state, start) = (State::default(), Instant::now());
+        // The last report was at the start.
+        let sung = row(&["a", "b"]).sung(true).playhead(at(0, true));
+        let mut before = 0.0;
+        for frame in 0..30 {
+            assert!(sung.step(&mut state, start + ms(frame * 16)));
+            assert!(state.lit > before && state.lit - before < 0.1);
+            before = state.lit;
+        }
+        let ended = row(&["a", "b"]).sung(true).playhead(at(9000, true));
+        let frames = (30..200).map(|frame| start + ms(frame * 16));
+        let last = frames.map(|now| ended.step(&mut state, now)).last();
+        assert_eq!(
+            (last, state.lit),
+            (Some(false), 2.0),
+            "rests until the next"
+        );
+    }
+
+    #[test]
+    fn light_waits_between_words() {
+        let time = |start, end| Some(ms(start)..ms(end));
+        let pieces = [
+            ("a", time(0, 1000)),
+            ("b", time(3000, 3000)),
+            ("c", time(3000, 4000)),
+        ];
+        let at = [-1.0, 0.0, 0.5, 2.0, 3.5, 9.0].map(|at| light(&pieces, at));
+        assert_eq!(at, [0.0, 0.0, 0.5, 1.0, 2.5, 3.0]);
+        assert_eq!(light(&[("a", None)], 0.0), 1.0, "with the line");
+    }
+
+    #[test]
+    fn the_edge_of_the_light_is_soft() {
+        let mut state = State::default();
+        shape(&mut state, &["one two ", "three four"], 100.0);
+        let segments = segments(&state.paragraph);
+        let total: f32 = segments.iter().map(|s| s.bounds.width).sum();
+        for lit in [0.0, 0.3, 1.0, 1.7, 2.0] {
+            let parts = lit_parts(&segments, lit, 40.0);
+            let width: f32 = parts.iter().map(|(part, _)| part.width).sum();
+            assert!((width - total).abs() < 0.1, "all of it, and once");
+            let lights: Vec<_> = parts.iter().map(|(_, light)| *light).collect();
+            assert!(lights.is_sorted_by(|a, b| a >= b), "{lights:?}");
+            assert!(lights.windows(2).all(|pair| pair[0] - pair[1] < 0.2));
+            match lit {
+                0.0 => assert!(lights.iter().all(|light| *light == 0.0)),
+                2.0 => assert!(lights.iter().all(|light| *light == 1.0)),
+                _ => assert!(lights.len() > 5),
+            }
+        }
+    }
+
+    #[test]
+    fn light_follows_the_direction_of_the_text() {
+        let mut state = State::default();
+        shape(&mut state, &["שלום עולם"], 400.0);
+        let parts = lit_parts(&segments(&state.paragraph), 0.5, 20.0);
+        let (first, last) = (parts[0], parts[parts.len() - 1]);
+        assert!(first.0.x > last.0.x && first.1 > last.1);
+    }
+
+    #[test]
+    fn dots_fill_and_then_vanish() {
+        let time = ms(10_000)..ms(16_500);
+        let at = |at| [0, 1, 2].map(|i| dot(i, &time, at));
+        let bright = |at: [(f32, f32); 3]| at.map(|(bright, _)| bright);
+        assert_eq!(bright(at(9.0)), [0.0; 3]);
+        assert_eq!(bright(at(13.0)), [1.0, 0.5, 0.0]);
+        assert_eq!(bright(at(16.0)), [1.0; 3]);
+        assert!(at(15.0)[0].1 > 0.8);
+        assert!(at(16.3)[0].1 < 0.5);
+        assert_eq!(at(16.5)[0].1, 0.0);
+        assert_eq!(at(60.0)[0].1, 0.0, "gone once it is over");
     }
 
     #[test]
     fn another_text_starts_anew() {
         let mut state = State::default();
         shape(&mut state, &["a ", "b"], 200.0);
-        row(&["a ", "b"], &[CLEAR; 2]).step(&mut state, Instant::now());
+        row(&["a ", "b"]).step(&mut state, Instant::now());
         shape(&mut state, &["a ", "b"], 100.0);
-        assert_eq!(state.shades.len(), 2);
+        assert!(state.sung.is_some());
         shape(&mut state, &["c ", "d"], 100.0);
-        assert!(state.shades.is_empty());
+        assert!(state.sung.is_none());
     }
 
     #[test]
@@ -542,12 +786,6 @@ mod tests {
         let mut state = State::default();
         assert_eq!(shape(&mut state, &pieces, 150.0), whole);
         assert!(whole.height > 30.0 * LINE_HEIGHT * 1.5, "wraps");
-
-        // Together, they are where the text is, and not twice.
-        let area = |bounds: &[Rectangle]| bounds.iter().map(|b| b.width).sum::<f32>();
-        let all = area(&piece_bounds(&state.paragraph, |_| true));
-        let each = (0..5).map(|i| area(&piece_bounds(&state.paragraph, |piece| piece == i)));
-        assert!((each.sum::<f32>() - all).abs() < 0.1);
     }
 
     #[test]

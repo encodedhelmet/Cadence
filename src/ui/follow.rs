@@ -6,6 +6,7 @@
 //! The position to scroll to depends on how the text wraps, so it is read from the layout. Doing
 //! that here for every frame also moves smoothly without a message to the application each time.
 
+use super::motion::{self, Spring};
 use cosmic::iced::advanced::layout::{Limits, Node};
 use cosmic::iced::advanced::widget::operation::{
     Operation, Scrollable, scrollable::AbsoluteOffset,
@@ -20,11 +21,8 @@ use std::time::{Duration, Instant};
 
 /// Where the top of the target rests, as a part of the height in view.
 pub const REST: f32 = 0.3;
-/// How fast it moves there, as the frequency of a spring that does not swing. It covers nine
-/// tenths of the way in four divided by this, in seconds, and starts and ends gently.
-const STIFFNESS: f32 = 11.0;
-/// Without a frame for this long, a movement starts anew.
-const LONGEST_FRAME: Duration = Duration::from_millis(33);
+/// How fast it moves there, for a `Spring`.
+pub const STIFFNESS: f32 = 9.0;
 /// How long after the user scrolled it may follow again.
 const IDLE: Duration = Duration::from_secs(3);
 
@@ -43,10 +41,8 @@ pub struct Follow<'a, Message> {
 struct State {
     /// What it was in place for. Anything else is not moved to, but shown in place at once.
     place: Option<Place>,
-    /// More precise than the offset, which is rounded to whole pixels.
-    offset: f32,
-    /// In pixels per second.
-    speed: f32,
+    /// More precise than the offset of the `scrollable`, which is rounded to whole pixels.
+    offset: Spring,
     last_frame: Option<Instant>,
     /// Whether the user scrolled since the last frame.
     scrolled: bool,
@@ -182,36 +178,22 @@ impl State {
         let wanted = measure.wanted;
         if self.place.as_ref() != Some(&measure.place) {
             self.place = Some(measure.place.clone());
-            self.offset = wanted;
-            self.speed = 0.0;
+            self.offset = Spring::resting(wanted);
             self.last_frame = None;
             return (wanted, false);
         }
-        if (self.offset - measure.offset).abs() > 1.0 {
-            self.offset = measure.offset;
-            self.speed = 0.0;
+        if (self.offset.value - measure.offset).abs() > 1.0 {
+            self.offset = Spring::resting(measure.offset);
         }
         // After a jump within the song, only the last bit of the way is shown.
         let height = measure.place.view.height;
-        self.offset = self.offset.clamp(wanted - height, wanted + height);
+        self.offset.value = self.offset.value.clamp(wanted - height, wanted + height);
 
-        let frame = self.last_frame.map_or(LONGEST_FRAME / 2, |last| {
-            now.saturating_duration_since(last).min(LONGEST_FRAME)
-        });
-        let time = frame.as_secs_f32();
-        let distance = self.offset - wanted;
-        let push = self.speed + STIFFNESS * distance;
-        let decay = (-STIFFNESS * time).exp();
-        self.offset = wanted + (distance + push * time) * decay;
-        self.speed = (self.speed - STIFFNESS * push * time) * decay;
-
-        let moving = (self.offset - wanted).abs() > 0.5 || self.speed.abs() > 5.0;
-        if !moving {
-            self.offset = wanted;
-            self.speed = 0.0;
-        }
+        let time = motion::frame(self.last_frame, now);
+        self.offset.step(wanted, STIFFNESS, time);
+        let moving = self.offset.settle(wanted, 0.5, 5.0);
         self.last_frame = moving.then_some(now);
-        (self.offset, moving)
+        (self.offset.value, moving)
     }
 }
 
@@ -256,7 +238,7 @@ impl<Message: Clone> Follow<'_, Message> {
             return;
         }
         state.last_frame = None;
-        state.speed = 0.0;
+        state.offset.speed = 0.0;
         // So that it moves there when it becomes active, instead of jumping.
         state.place = Some(measure.place.clone());
         if let (Some(since), Some(on_idle)) = (state.since, on_idle)

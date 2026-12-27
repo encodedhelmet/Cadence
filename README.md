@@ -9,7 +9,7 @@ A music player for the [COSMIC](https://system76.com/cosmic) desktop, written in
 - **Library:** browse songs, albums, singles and artists, sort the songs, and search. Albums and singles have separate sections.
 - **Covers:** see them beside songs and albums, taken from the tags or from an image in the same folder.
 - **Playback:** line up tracks in a queue, shuffle them, and repeat one or all. “Up next” shows what is coming, from any page: skip ahead to a track, reshuffle the rest or remove what you do not want.
-- **Lyrics:** read along in time with the music, word by word where the lyrics have times for words. They come from your files or are looked up online.
+- **Lyrics:** read along in time with the music, word by word where the lyrics have times for words. Dots count down long pauses. They come from your files or are looked up online.
 - **Playlists:** create, reorder, import and export them. Cadence reads and writes M3U8, M3U, PLS, XSPF and WPL files, and matches imported tracks to your library.
 - **Track details:** see the tags, codec, bitrate, sample rate, file location and more.
 - **Formats:** play FLAC, MP3, Opus, Vorbis, AAC, WAV and others, depending on your GStreamer plugins.

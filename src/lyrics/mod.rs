@@ -24,6 +24,8 @@ use tokio::task::spawn_blocking;
 
 /// Larger files are not lyrics.
 const MAX_FILE_SIZE: u64 = 1024 * 1024;
+/// A pause of this length between lines is shown as a break.
+pub const BREAK: Duration = Duration::from_secs(4);
 
 /// Where lyrics came from.
 #[derive(Clone, Debug, PartialEq, Eq)]

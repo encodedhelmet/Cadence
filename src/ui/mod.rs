@@ -14,6 +14,7 @@ mod lyric_row;
 mod lyric_timing;
 mod lyrics;
 mod menus;
+mod motion;
 mod now_playing;
 mod placeholder;
 mod seek_steps;

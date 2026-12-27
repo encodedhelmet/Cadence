@@ -3,13 +3,12 @@
 //! The lyrics of the current track, shown in place of the page.
 
 use super::follow::{self, Follow};
-use super::lyric_row::{Content, LyricRow, Shade};
-use super::lyric_timing::{
-    Current, Moment, Row, current_rows, is_blank, is_right_to_left, pieces, rows,
-};
+use super::lyric_row::{COMING, Content, LyricRow};
+use super::lyric_timing::{Current, Row, current_rows, is_blank, is_right_to_left, pieces, rows};
+use super::motion::Playhead;
 use super::{format, icon_button, icons, page_padding, placeholder, row_class, scroll_gutter};
 use crate::fl;
-use crate::lyrics::{Line, Lyrics, Source};
+use crate::lyrics::{Lyrics, Source};
 use crate::message::Message;
 use crate::model::{ContextPage, LyricsStatus, PlayStatus, State};
 use cosmic::iced::core::text::{LineHeight, Wrapping};
@@ -18,7 +17,6 @@ use cosmic::iced::{Alignment, Length, Padding, Size};
 use cosmic::{Element, Renderer, Theme, theme, widget};
 use std::borrow::Cow;
 use std::ops::Range;
-use std::time::Duration;
 
 /// The text is no wider than this, to be easy to read.
 const MAX_WIDTH: f32 = 760.0;
@@ -28,11 +26,6 @@ const NARROW: f32 = 520.0;
 /// Below this height the heading has no second line.
 const SHORT: f32 = 280.0;
 const PLAIN_SIZE: f32 = 18.0;
-/// How visible words of the current line are before they are sung.
-const COMING: f32 = 0.5;
-/// They fill up during a break.
-const DOTS: usize = 3;
-
 pub fn view(state: &State) -> Element<'_, Message> {
     widget::responsive(|size| {
         let short = size.height < SHORT;
@@ -209,7 +202,10 @@ fn timed<'a>(state: &'a State, lyrics: &'a Lyrics, view: Size) -> Element<'a, Me
     } else {
         24.0
     };
-    let contrast = theme::active().cosmic().is_high_contrast;
+    let playhead = Playhead {
+        position: playback.position,
+        playing: playback.status == PlayStatus::Playing,
+    };
     // Named, as only the current one is looked for but all have to be of one kind.
     let id = |index: usize| widget::Id::new(format!("lyrics-row {index}"));
     let span = current.as_ref().map_or(0..1, Current::span);
@@ -220,38 +216,10 @@ fn timed<'a>(state: &'a State, lyrics: &'a Lyrics, view: Size) -> Element<'a, Me
         let sung = current.as_ref().is_some_and(|c| c.rows.contains(&index));
         let opacity = opacity(index, (current.is_some() && following).then_some(&span));
         let start = row.start().filter(|_| !stopped);
-        let (content, shades, name) = match row {
+        let (content, name) = match row {
             Row::Space => return widget::space::vertical().height(size).into(),
-            Row::Line(line) if sung => {
-                let pieces = pieces(line, playback.position);
-                let shades = pieces.iter().map(|(_, moment)| word_shade(*moment, line));
-                let shades = shades.collect();
-                let pieces = pieces.into_iter().map(|(text, _)| text).collect();
-                (Content::Text(pieces), shades, line.text.as_str().into())
-            }
-            Row::Line(line) => {
-                let pieces = pieces(line, playback.position);
-                let pieces: Vec<_> = pieces.into_iter().map(|(text, _)| text).collect();
-                let shades = vec![shade(opacity, false); pieces.len()];
-                (Content::Text(pieces), shades, line.text.as_str().into())
-            }
-            Row::Break(time) => {
-                let shades = (0..DOTS)
-                    .map(|dot| {
-                        if sung {
-                            let part = dot_part(dot, &time, playback.position);
-                            Shade {
-                                // With a high contrast, only the color can tell.
-                                accent: if contrast { part } else { 0.0 },
-                                ..shade(COMING + (1.0 - COMING) * part, false)
-                            }
-                        } else {
-                            shade(opacity, false)
-                        }
-                    })
-                    .collect();
-                (Content::Dots, shades, Cow::Owned(fl!("lyrics-break")))
-            }
+            Row::Line(line) => (Content::Text(pieces(line)), line.text.as_str().into()),
+            Row::Break(time) => (Content::Dots(time), Cow::Owned(fl!("lyrics-break"))),
         };
         let empty = widget::space::vertical().height(Length::Fill);
         let button = widget::button::custom(empty)
@@ -260,8 +228,10 @@ fn timed<'a>(state: &'a State, lyrics: &'a Lyrics, view: Size) -> Element<'a, Me
             .width(Length::Fill)
             .height(Length::Fill)
             .on_press_maybe(start.map(Message::SeekTo));
-        LyricRow::new(id(index), content, shades, size, button)
-            .large(sung)
+        LyricRow::new(id(index), content, size, button)
+            .sung(sung)
+            .opacity(opacity)
+            .playhead(playhead)
             .padding(padding)
             .into()
     });
@@ -304,38 +274,11 @@ fn opacity(index: usize, current: Option<&Range<usize>>) -> f32 {
     };
     // What comes next matters more than what has been.
     match (index + 1).checked_sub(current.end) {
-        Some(1) => 0.62,
-        Some(2) => 0.54,
-        _ => 0.46,
+        // As its words are until they are sung, so that it only gets brighter.
+        Some(1) => COMING,
+        Some(2) => 0.48,
+        _ => 0.42,
     }
-}
-
-fn shade(opacity: f32, accent: bool) -> Shade {
-    let contrast = theme::active().cosmic().is_high_contrast;
-    Shade {
-        opacity: if contrast { 1.0 } else { opacity },
-        accent: if accent { 1.0 } else { 0.0 },
-    }
-}
-
-/// For a word of a line that is being sung.
-fn word_shade(moment: Moment, line: &Line) -> Shade {
-    match moment {
-        Moment::Now => shade(1.0, true),
-        Moment::Coming => shade(COMING, false),
-        // With a high contrast, all is equally visible. So the color has to tell.
-        Moment::Past => shade(
-            1.0,
-            line.words.is_empty() && theme::active().cosmic().is_high_contrast,
-        ),
-    }
-}
-
-/// How much of the part of a break that a dot stands for is over.
-fn dot_part(dot: usize, time: &Range<Duration>, position: Duration) -> f32 {
-    let length = time.end.saturating_sub(time.start).as_secs_f32().max(0.001);
-    let part = position.saturating_sub(time.start).as_secs_f32() / length;
-    (part * DOTS as f32 - dot as f32).clamp(0.0, 1.0)
 }
 
 fn is_timed(lyrics: &Lyrics) -> bool {
@@ -357,14 +300,5 @@ mod tests {
         assert!(at(5) > at(6) && at(6) > at(7) && at(7) == at(20));
         assert_eq!([at(0), at(2)], [at(20); 2]);
         assert!(opacity(20, None) > at(5));
-    }
-
-    #[test]
-    fn dots_fill_one_after_the_other() {
-        let time = Duration::from_secs(10)..Duration::from_secs(16);
-        let at = |at| [0, 1, 2].map(|dot| dot_part(dot, &time, Duration::from_secs(at)));
-        assert_eq!(at(9), [0.0; 3]);
-        assert_eq!(at(13), [1.0, 0.5, 0.0]);
-        assert_eq!(at(20), [1.0; 3]);
     }
 }
