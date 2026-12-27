@@ -1,7 +1,7 @@
 %global appid com.github.encodedhelmet.Cadence
 
 Name:           cadence
-Version:        0.1.6
+Version:        1.0.0
 Release:        1%{?dist}
 Summary:        Music player for the COSMIC desktop
 
@@ -75,6 +75,14 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{appid}.metai
 %{_metainfodir}/%{appid}.metainfo.xml
 
 %changelog
+* Sun Dec 27 2026 encodedhelmet - 1.0.0-1
+- Add an Up next panel, to see, skip to, remove or reshuffle what plays next
+- Switch to the folder named on the command line when Cadence is already open
+- Seek with the keyboard and the mouse wheel on the seek slider
+- Enable the play button on the Albums and Artists pages
+- Go back past files that cannot be played with Previous
+- Stay on a track that cannot be played while paused
+
 * Sat Dec 26 2026 encodedhelmet - 0.1.6-1
 - Redesign the lyrics that follow the music, with smooth scrolling
 - Follow the music again by itself after scrolling through the lyrics
