@@ -1,0 +1,84 @@
+# Cadence
+
+A music player for the COSMIC desktop, written in Rust with libcosmic (iced) and GStreamer. It plays the user's music folder, or a folder named on the command line, and follows the COSMIC theme. The app ID is `com.github.encodedhelmet.Cadence`, the license GPL-3.0-only. `README.md` covers features, installation, build dependencies and packaging commands.
+
+## Commands
+
+```sh
+just build-debug      # debug build
+just run [DIR]        # release build, then run
+just check            # rustfmt, and clippy with warnings as errors
+just test [ARGS]      # e.g. `just test queue` for the tests with "queue" in their path
+```
+
+- Run `just check` and `just test` before every push; CI runs both.
+- One test is ignored because it asks LRCLIB over the network: `just test live -- --ignored`.
+- `RUST_LOG=cadence=debug` shows logs.
+- The app is single-instance. If Cadence is already open, a new build only passes its folder to that one and exits, so quit it before trying a build.
+
+## How it works
+
+It follows the Elm architecture:
+
+1. `src/model.rs`: `State` holds everything the interface shows. It is plain data.
+2. `src/ui/`: views are pure functions of `State`. They emit messages and change nothing.
+3. `src/message.rs`: `Message` is the contract between the interface and the engine.
+4. `src/app.rs`: `App` owns the state, player, queue, playlists and settings. `App::handle` handles each message and returns tasks for slow work.
+
+| Module | Purpose |
+| --- | --- |
+| `player.rs` | Audio through a GStreamer `playbin` |
+| `queue.rs` | Play order, shuffle, repeat, history. No I/O |
+| `library.rs`, `metadata.rs` | Scan the folder, read tags; search, sort and group into albums and artists |
+| `covers.rs` | Small covers for the rows in view, and the art of the current track |
+| `playlists.rs` | Playlists and the JSON file they are kept in |
+| `import/`, `export/` | M3U8, M3U, PLS, XSPF and WPL files |
+| `lyrics/` | Lyrics beside the track, in its tags, saved earlier, or from LRCLIB |
+| `config.rs` | Settings, kept by cosmic-config |
+| `ui/mod.rs` | Entry points of the views, and shared helpers |
+| `ui/tracks.rs`, `ui/browse.rs` | Track lists; the Albums and Artists pages |
+| `ui/now_playing.rs`, `ui/up_next.rs` | The bar at the bottom; the panel of what plays next |
+| `ui/lyrics.rs`, `follow.rs`, `lyric_row.rs`, `lyric_timing.rs` | Lyrics that follow the music |
+| `ui/virtual_list.rs` | A list that only builds the rows in view |
+
+Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, and saved online lyrics in `<cache dir>/com.github.encodedhelmet.Cadence/lyrics`.
+
+## Things to know
+
+- A track is identified by its absolute path (`TrackId`). Playlists may name files that no longer exist, and may hold a track more than once, so refer to entries by position.
+- Results can arrive late. Player events carry a generation, and scans and lyrics a request number; stale ones must be ignored. Do the same for new background work.
+- Keep slow work, such as reading files, decoding pictures and using the network, out of `update` and the views.
+- Libraries can have ten thousand tracks. Use `VirtualList` for long lists, not libcosmic's own.
+- iced's image widget with `ContentFit::Cover` draws beyond its bounds. Crop pictures when loading them, as `covers.rs` does.
+- `menu::items` needs `Copy` actions and ours carry paths, so `ui/menus.rs` builds `menu::Tree` directly.
+- The window can be as narrow as 360 px. Check new views at that width as well as wide.
+- `build.rs` generates the desktop entry and metainfo in `target/xdgen` from `resources/`.
+
+## Rules for the code
+
+- Never change the user's music files.
+- Playlist files and lyrics are untrusted: parsing must not panic or use much memory.
+- Only LRCLIB may be contacted, only for lyrics, and only with the title, artist, album and duration of a track. The user can turn this off. Do not add other services without asking.
+- Text for the user goes in `i18n/en/cadence.ftl` and is used through `fl!()`.
+- Take colors, spacing and corner radii from the theme; do not hard-code them. Icons are named in `ui/icons.rs` and must exist in the COSMIC icon theme.
+- Give icon buttons a label with `icon_button`, for the tooltip and screen readers.
+- Start source files with `// SPDX-License-Identifier: GPL-3.0-only`, followed by a `//!` line on the module's purpose.
+- Add tests for changes in behavior. `app.rs` has a `Fixture` that sends messages to a real `App` with a silent player.
+- Update `README.md` when features change.
+
+## Git and releases
+
+- Work on a branch and open a pull request against `main`.
+- Merge only when **every** check has finished and passed on the latest commit, package builds included. These take 20 to 30 minutes. A cancelled check has not passed. Never cancel a build; note that a new push cancels the running builds of the same branch.
+- Delete the branch after merging.
+- Never commit binaries, packages or a development environment. Packages are built by GitHub Actions and published only on the Releases page.
+- There is one RPM, built on Fedora 44. Do not add others.
+- Release only when asked. "Release a version" in `README.md` has the steps; also add a changelog entry in `packaging/debian/changelog` and `packaging/rpm/cadence.spec`. Pushing a `v*` tag publishes the release, so the version change must be merged first.
+
+## Known gaps
+
+- No media keys (MPRIS), and playback is not gapless.
+- The whole folder is scanned at each start.
+- Playlists are saved on the interface thread.
+- Search is sensitive to accents.
+- `app.rs` is too large; put new logic in its own module where possible.
