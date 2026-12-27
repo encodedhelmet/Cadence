@@ -65,6 +65,8 @@ pub struct App {
     finished: bool,
     /// Tracks in a row that could not be played.
     failures: usize,
+    /// The queue entry the user is going back from, until a track before it really plays.
+    going_back: Option<u64>,
     /// Where the user is moving the seek slider to.
     seek_target: Option<Duration>,
     /// Counts movements of the seek slider.
@@ -460,6 +462,7 @@ impl App {
             Message::Tick(position) => {
                 if !position.is_zero() {
                     self.failures = 0;
+                    self.going_back = None;
                 }
                 if self.seek_target.is_none() && self.state.playback.status == PlayStatus::Playing {
                     self.state.playback.position = position;
@@ -518,6 +521,7 @@ impl App {
             player: None,
             finished: false,
             failures: 0,
+            going_back: None,
             seek_target: None,
             seek_revision: 0,
             in_view: 0..0,
@@ -699,8 +703,9 @@ impl App {
         self.failures = 0;
         let position = self.player.as_ref().and_then(Player::position);
         let restart = position.unwrap_or(self.state.playback.position) > RESTART_AFTER;
+        let from = self.going_back.or(self.queue.current_key());
         if !restart && self.queue.previous(self.state.playback.repeat) {
-            return self.play_current();
+            return self.play_back(from);
         }
         if self.state.playback.status == PlayStatus::Stopped {
             if self.queue.current().is_some() {
@@ -712,6 +717,14 @@ impl App {
         Task::none()
     }
 
+    /// Plays the queue's current entry, having gone back to it `from` another.
+    fn play_back(&mut self, from: Option<u64>) -> Task<Message> {
+        let task = self.play_current();
+        // There is no other if the entry that was current has been removed.
+        self.going_back = from.or(self.queue.current_key());
+        task
+    }
+
     /// Plays the queue's current entry from the beginning.
     fn play_current(&mut self) -> Task<Message> {
         let Some(id) = self.queue.current().cloned() else {
@@ -719,6 +732,7 @@ impl App {
             return self.show_current();
         };
         self.finished = false;
+        self.going_back = None;
         if let Some(player) = &self.player {
             player.load(&id);
             self.state.playback.status = PlayStatus::Playing;
@@ -768,6 +782,7 @@ impl App {
             player.stop();
         }
         self.finished = false;
+        self.going_back = None;
         self.seek_target = None;
         self.state.playback.status = PlayStatus::Stopped;
         self.state.playback.position = Duration::ZERO;
@@ -875,7 +890,18 @@ impl App {
     /// Moves on from a track that could not be played, unless that is true of all of them.
     fn track_failed(&mut self) -> Task<Message> {
         self.failures += 1;
-        if self.failures >= self.queue.len().min(MAX_FAILURES) {
+        let limit = self.queue.len().min(MAX_FAILURES);
+        if let Some(from) = self.going_back {
+            if self.failures < limit && self.queue.previous(self.state.playback.repeat) {
+                return self.play_back(Some(from));
+            }
+            // Nothing further back plays, so return to where the user came from.
+            self.failures = 0;
+            if self.queue.return_to(from) {
+                return self.play_current();
+            }
+        }
+        if self.failures >= limit {
             self.failures = 0;
             self.finish();
             return self.toast(fl!("toast-nothing-playable"));
@@ -1732,6 +1758,129 @@ mod tests {
         f.send(Message::PlayPause);
         f.settle();
         assert_eq!((f.current(), f.status()), ("A".into(), PlayStatus::Stopped));
+    }
+
+    #[test]
+    fn previous_skips_unplayable_tracks() {
+        for (names, start) in [("aBc", 2), ("aBCDe", 4)] {
+            let mut f = Fixture::new(names);
+            f.send(Message::PlayRow(start));
+            f.send(Message::Previous);
+            f.settle();
+            assert_eq!((f.current(), f.status()), ("a".into(), PlayStatus::Playing));
+        }
+
+        // Nothing before the first track, so repeating leads on to the end.
+        let mut f = Fixture::new("Abc");
+        f.send(Message::CycleRepeat);
+        f.send(Message::PlayRow(1));
+        f.send(Message::Previous);
+        f.settle();
+        assert_eq!((f.current(), f.status()), ("c".into(), PlayStatus::Playing));
+    }
+
+    #[test]
+    fn previous_returns_when_nothing_before_is_playable() {
+        for repeat in 0..3 {
+            let mut f = Fixture::new("ABc");
+            for _ in 0..repeat {
+                f.send(Message::CycleRepeat);
+            }
+            f.send(Message::PlayRow(2));
+            for _ in 0..2 {
+                f.send(Message::Previous);
+                f.settle();
+                assert_eq!((f.current(), f.status()), ("c".into(), PlayStatus::Playing));
+            }
+        }
+
+        // Back to the very song, not to one that comes after the broken ones.
+        let mut f = Fixture::new("Abcd");
+        f.send(Message::PlayRow(0));
+        f.send(Message::Open(Page::Queue));
+        f.send(Message::PlayRow(3));
+        f.send(Message::Previous);
+        assert_eq!(f.current(), "A");
+        f.settle();
+        assert_eq!((f.current(), f.status()), ("d".into(), PlayStatus::Playing));
+    }
+
+    #[test]
+    fn previous_skips_unplayable_tracks_while_shuffled() {
+        let mut f = Fixture::new("abcd");
+        f.send(Message::ToggleShuffle);
+        f.send(Message::PlayRow(0));
+        f.end_track();
+        let broken = f.app.queue.current().unwrap().clone();
+        f.end_track();
+        let last = f.current();
+        fs::write(&broken, "garbage").unwrap();
+        f.send(Message::Previous);
+        f.settle();
+        assert_eq!((f.current(), f.status()), ("a".into(), PlayStatus::Playing));
+
+        // Going forward again skips it too. With both broken, there is nothing to go back to.
+        f.send(Message::Next);
+        f.settle();
+        assert_eq!(f.current(), last);
+        fs::write(f.id("a"), "garbage").unwrap();
+        f.send(Message::Previous);
+        f.settle();
+        assert_eq!((f.current(), f.status()), (last, PlayStatus::Playing));
+    }
+
+    #[test]
+    fn previous_stops_when_nothing_is_playable() {
+        for repeat in 0..3 {
+            let mut f = Fixture::new("ABC");
+            for _ in 0..repeat {
+                f.send(Message::CycleRepeat);
+            }
+            f.send(Message::PlayRow(2));
+            f.send(Message::Previous);
+            f.settle();
+            assert_eq!(f.status(), PlayStatus::Stopped);
+        }
+    }
+
+    #[test]
+    fn previous_gives_up_after_many_failures() {
+        let mut f = Fixture::new("Ab");
+        let mut tracks = vec![f.id("b")];
+        tracks.extend(vec![f.id("A"); MAX_FAILURES]);
+        tracks.push(f.id("b"));
+        let last = tracks.len() - 1;
+        f.app.queue.set(tracks, Some(last));
+        _ = f.app.play_current();
+        f.send(Message::Previous);
+        f.settle();
+        assert_eq!(f.app.queue.position(), Some(last));
+        assert_eq!(f.status(), PlayStatus::Playing);
+    }
+
+    #[test]
+    fn failures_after_going_back_and_playing_skip_forwards() {
+        let mut f = Fixture::new("abCd");
+        f.send(Message::PlayRow(3));
+        f.send(Message::Previous);
+        f.settle();
+        assert_eq!(f.current(), "b");
+        // It has played, but the rest of it is broken.
+        f.send(Message::Tick(Duration::from_secs(1)));
+        _ = f.app.track_failed();
+        f.settle();
+        assert_eq!(f.current(), "d");
+
+        // At the end of a track, and after choosing another.
+        f.send(Message::Previous);
+        f.settle();
+        f.end_track();
+        f.settle();
+        assert_eq!(f.current(), "d");
+        f.send(Message::Previous);
+        f.send(Message::PlayRow(2));
+        f.settle();
+        assert_eq!((f.current(), f.status()), ("d".into(), PlayStatus::Playing));
     }
 
     #[test]
