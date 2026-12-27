@@ -140,6 +140,8 @@ To play another folder, name it on the command line:
 cadence ~/other-music
 ```
 
+If Cadence is already open, it switches to that folder, and the music goes on.
+
 With the Flatpak, give it [access to the folder](#flatpak) first, then use `flatpak run com.github.encodedhelmet.Cadence ~/other-music`.
 
 ## Build from source

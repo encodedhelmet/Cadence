@@ -11,6 +11,7 @@ use crate::model::{ContextPage, Page, PlaylistId, SortKey, Track, TrackId};
 use crate::player::PlayerEvent;
 use cosmic::widget::{ToastId, image};
 use std::ops::Range;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -53,6 +54,8 @@ pub enum Message {
     /// Sort by this key, or flip the direction when it is already the key.
     Sort(SortKey),
     Rescan,
+    /// Play the music in another folder, given by its absolute path.
+    OpenFolder(PathBuf),
     /// These rows, or albums, are in view.
     Scrolled(Range<usize>),
 
@@ -94,7 +97,8 @@ pub enum Message {
     Rescaled(f32),
 
     // Engine
-    LibraryLoaded(Result<Vec<Arc<Track>>, String>),
+    /// The music found by the scan with this number.
+    LibraryLoaded(u64, Result<Vec<Arc<Track>>, String>),
     /// The cover of the current track.
     ArtLoaded(TrackId, Option<image::Handle>),
     /// Covers for the lists.

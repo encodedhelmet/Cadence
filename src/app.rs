@@ -3,7 +3,7 @@
 use crate::config::Config;
 use crate::covers::{self, Job};
 use crate::export::{self, Exported};
-use crate::import;
+use crate::import::{self, parse::percent_decode};
 use crate::library::{self, Index, Query};
 use crate::message::Message;
 use crate::model::{
@@ -16,11 +16,14 @@ use crate::queue::{Queue, Removed};
 use crate::{fl, lyrics, ui};
 use cosmic::app::{Core, CosmicFlags, Task};
 use cosmic::cosmic_config::{self, CosmicConfigEntry};
+use cosmic::dbus_activation;
 use cosmic::iced::keyboard::{self, Key, key::Named};
 use cosmic::iced::{Event, Subscription, event, task, window};
 use cosmic::widget::{self, ContextDrawer, Toast, Toasts, about::About, icon, menu, nav_bar};
 use cosmic::{Application, ApplicationExt, Element};
+use std::ffi::OsString;
 use std::ops::Range;
+use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -39,15 +42,60 @@ const STEP_DELAY: Duration = Duration::from_millis(200);
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 /// How long changes reported by the configuration may be echoes of our own.
 const ECHO_PERIOD: Duration = Duration::from_secs(1);
+/// What one instance asks of another over D-Bus. Its argument is a percent-encoded path.
+const OPEN_FOLDER: &str = "open-folder";
 
 #[derive(Debug, Clone)]
 pub struct Flags {
     pub music_dir: PathBuf,
+    /// The folder that an instance already running should open, in the form that is sent to it.
+    /// Without one, that instance only comes to the front.
+    pub open: Option<String>,
+}
+
+impl Flags {
+    /// For a folder that the user named, given by its absolute path.
+    pub fn open(dir: PathBuf) -> Self {
+        Self {
+            // D-Bus only carries UTF-8, which paths need not be.
+            open: Some(export::percent_encode(&dir)),
+            music_dir: dir,
+        }
+    }
 }
 
 impl CosmicFlags for Flags {
-    type SubCommand = String;
+    type SubCommand = &'static str;
     type Args = Vec<String>;
+
+    fn action(&self) -> Option<&Self::SubCommand> {
+        self.open.is_some().then_some(&OPEN_FOLDER)
+    }
+
+    fn args(&self) -> Vec<&str> {
+        self.open.as_deref().into_iter().collect()
+    }
+}
+
+/// The folder that another instance asks to open, if that is what it wants.
+fn folder_to_open(request: &dbus_activation::Details) -> Option<PathBuf> {
+    let dbus_activation::Details::ActivateAction { action, args } = request else {
+        return None;
+    };
+    // Anything on the session bus can send this.
+    let dir = match args.as_slice() {
+        [dir] if action == OPEN_FOLDER => percent_decode(dir.as_bytes()),
+        _ => {
+            tracing::warn!(action, "ignored an unknown request");
+            return None;
+        }
+    };
+    let dir = PathBuf::from(OsString::from_vec(dir));
+    if !dir.is_absolute() {
+        tracing::warn!(?dir, "ignored a request to open a relative path");
+        return None;
+    }
+    Some(dir)
 }
 
 pub struct App {
@@ -58,6 +106,8 @@ pub struct App {
     state: State,
 
     index: Index,
+    /// Counts scans of the music folder.
+    scan_request: u64,
     queue: Queue,
     /// `None` if GStreamer is unusable.
     player: Option<Player>,
@@ -226,6 +276,15 @@ impl Application for App {
         Subscription::batch(subscriptions)
     }
 
+    /// Another instance was started, and left it to this one. The window comes to the front by
+    /// itself.
+    fn dbus_activation(&mut self, message: dbus_activation::Message) -> Task<Message> {
+        match folder_to_open(&message.msg) {
+            Some(dir) => self.update(Message::OpenFolder(dir)),
+            None => Task::none(),
+        }
+    }
+
     fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.handle(message);
         // Whatever happened may have changed which rows are in view.
@@ -351,6 +410,8 @@ impl App {
                 }
             }
 
+            Message::OpenFolder(dir) => return self.open_folder(dir),
+
             Message::Scrolled(rows) => self.in_view = rows,
 
             // Lyrics
@@ -449,7 +510,9 @@ impl App {
             }
 
             // Engine
-            Message::LibraryLoaded(result) => return self.library_loaded(result),
+            Message::LibraryLoaded(request, result) => {
+                return self.library_loaded(request, result);
+            }
             Message::ArtLoaded(id, art) => {
                 let current = self.state.playback.current.as_ref();
                 if current.is_some_and(|track| track.id == id) {
@@ -517,6 +580,7 @@ impl App {
                 ..State::default()
             },
             index: Index::default(),
+            scan_request: 0,
             queue: Queue::default(),
             player: None,
             finished: false,
@@ -959,28 +1023,59 @@ fn available_ids(rows: &[Row]) -> Vec<TrackId> {
 impl App {
     fn scan(&mut self) -> Task<Message> {
         self.state.scan = ScanStatus::Scanning;
+        // Results of earlier scans no longer count.
+        self.scan_request += 1;
+        let request = self.scan_request;
         let dir = self.state.music_dir.clone();
         cosmic::task::future(async move {
             let result = tokio::task::spawn_blocking(move || library::scan(&dir)).await;
-            Message::LibraryLoaded(result.unwrap_or_else(|why| {
+            let result = result.unwrap_or_else(|why| {
                 tracing::error!(%why, "scanning");
                 Err(fl!("scan-crashed"))
-            }))
+            });
+            Message::LibraryLoaded(request, result)
         })
     }
 
-    fn library_loaded(&mut self, result: Result<Vec<Arc<Track>>, String>) -> Task<Message> {
+    fn open_folder(&mut self, dir: PathBuf) -> Task<Message> {
+        if dir == self.state.music_dir {
+            return self.update(Message::Rescan);
+        }
+        self.state.music_dir = dir;
+        // If the new folder cannot be read, the old one must not seem to be it.
+        self.state.library.clear();
+        self.index = Index::default();
+        let scan = self.scan();
+        // The open page may be about an album or artist of the old folder.
+        Task::batch([scan, self.update(Message::Open(Page::Songs))])
+    }
+
+    fn library_loaded(
+        &mut self,
+        request: u64,
+        result: Result<Vec<Arc<Track>>, String>,
+    ) -> Task<Message> {
+        if request != self.scan_request {
+            return Task::none();
+        }
+        let mut failure = Task::none();
         match result {
             Ok(tracks) => {
                 self.index = Index::new(&tracks);
                 self.state.library = tracks.into_iter().map(|t| (t.id.clone(), t)).collect();
                 self.state.scan = ScanStatus::Ready;
             }
-            Err(why) => self.state.scan = ScanStatus::Failed(why),
+            Err(why) => {
+                // The page only shows this in place of a library.
+                if !self.state.library.is_empty() {
+                    failure = self.toast(why.clone());
+                }
+                self.state.scan = ScanStatus::Failed(why);
+            }
         }
         self.refresh();
         self.state.covers.refresh();
-        let art = self.load_art();
+        let art = Task::batch([failure, self.load_art()]);
         // The tags of the current track may have been edited.
         if let Some(current) = &self.state.playback.current
             && let Some(track) = self.state.library.get(&current.id)
@@ -1470,11 +1565,12 @@ mod tests {
         fn start(dir: &Path) -> App {
             let flags = Flags {
                 music_dir: dir.to_owned(),
+                open: None,
             };
             let store = Store::new(dir.join("playlists.json"));
             let (mut app, _) = App::new(Core::default(), flags, Some(store), None);
             app.set_player(silent_player());
-            _ = app.update(Message::LibraryLoaded(library::scan(dir)));
+            _ = app.update(Message::LibraryLoaded(0, library::scan(dir)));
             app
         }
 
@@ -1901,6 +1997,149 @@ mod tests {
         }
     }
 
+    /// What a running instance receives from one started with these flags.
+    fn sent(flags: &Flags) -> dbus_activation::Message {
+        let args = flags.args().into_iter().map(Into::into).collect();
+        request(match flags.action() {
+            Some(action) => dbus_activation::Details::ActivateAction {
+                action: action.to_string(),
+                args,
+            },
+            None => dbus_activation::Details::Activate,
+        })
+    }
+
+    fn request(msg: dbus_activation::Details) -> dbus_activation::Message {
+        dbus_activation::Message {
+            activation_token: None,
+            desktop_startup_id: None,
+            msg,
+        }
+    }
+
+    fn open(f: &mut Fixture, dir: &Path) {
+        _ = f.app.dbus_activation(sent(&Flags::open(dir.to_owned())));
+    }
+
+    /// Delivers the result of the scan with this number.
+    fn scanned(f: &mut Fixture, request: u64, dir: &Path) {
+        f.send(Message::LibraryLoaded(request, library::scan(dir)));
+    }
+
+    #[test]
+    fn opens_the_folder_another_instance_was_given() {
+        let mut f = Fixture::new("ab");
+        let other = Fixture::new("cd");
+        f.send(Message::PlayRow(0));
+        f.send(Message::Open(Page::Artist("x".into())));
+        open(&mut f, other.dir.path());
+        assert_eq!(f.app.state.music_dir, other.dir.path());
+        assert_eq!(f.app.state.scan, ScanStatus::Scanning);
+        assert!(f.app.state.library.is_empty());
+        scanned(&mut f, 1, other.dir.path());
+        assert_eq!((f.rows(), &f.app.state.page), ("cd".into(), &Page::Songs));
+
+        // The music goes on, although it is not in the library any more.
+        assert_eq!((f.current(), f.status()), ("a".into(), PlayStatus::Playing));
+        f.send(Message::Open(Page::Queue));
+        assert_eq!(f.rows(), "ab");
+        assert!(f.app.state.rows.iter().all(|row| !row.available));
+        f.end_track();
+        assert_eq!((f.current(), f.status()), ("b".into(), PlayStatus::Playing));
+    }
+
+    #[test]
+    fn only_the_latest_scan_counts() {
+        let mut f = Fixture::new("ab");
+        let old = f.dir.path().to_owned();
+        let other = Fixture::new("cd");
+        f.send(Message::Rescan);
+        open(&mut f, other.dir.path());
+        scanned(&mut f, 1, &old);
+        assert_eq!(f.app.state.scan, ScanStatus::Scanning);
+        assert_eq!(f.rows(), "");
+        scanned(&mut f, 2, other.dir.path());
+        assert_eq!(f.rows(), "cd");
+        scanned(&mut f, 1, &old);
+        assert_eq!(f.rows(), "cd");
+    }
+
+    #[test]
+    fn opening_the_same_folder_scans_it_again() {
+        let mut f = Fixture::new("ab");
+        let dir = f.dir.path().to_owned();
+        f.send(Message::Search("a".into()));
+        open(&mut f, &dir.join(""));
+        assert_eq!(f.app.state.scan, ScanStatus::Scanning);
+        assert_eq!((f.rows(), f.app.scan_request), ("a".into(), 1));
+        // That scan is good enough.
+        open(&mut f, &dir);
+        assert_eq!(f.app.scan_request, 1);
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_opened_replaces_the_library() {
+        let mut f = Fixture::new("ab");
+        let old = f.dir.path().to_owned();
+        let gone = old.join("gone");
+        f.send(Message::PlayRow(0));
+        open(&mut f, &gone);
+        scanned(&mut f, 1, &gone);
+        assert!(matches!(&f.app.state.scan, ScanStatus::Failed(why) if why.contains("gone")));
+        assert!(f.app.state.library.is_empty() && f.app.state.rows.is_empty());
+        assert_eq!((f.current(), f.status()), ("a".into(), PlayStatus::Playing));
+        open(&mut f, &old);
+        scanned(&mut f, 2, &old);
+        assert_eq!(f.rows(), "ab");
+    }
+
+    #[test]
+    fn requests_name_the_exact_folder() {
+        for name in [
+            b"/m\xff/100% #1 \xc3\xa9".as_slice(),
+            b"/a/%41",
+            b"/a/../b",
+            b"/a\n",
+        ] {
+            let dir = PathBuf::from(OsString::from_vec(name.to_vec()));
+            let message = sent(&Flags::open(dir.clone()));
+            assert_eq!(folder_to_open(&message.msg), Some(dir));
+        }
+    }
+
+    #[test]
+    fn other_requests_change_nothing() {
+        use dbus_activation::Details;
+        let mut f = Fixture::new("ab");
+        let action = |action: &str, args: &[&str]| Details::ActivateAction {
+            action: action.into(),
+            args: args.iter().map(ToString::to_string).collect(),
+        };
+        let without_folder = Flags {
+            music_dir: "/default".into(),
+            open: None,
+        };
+        for message in [
+            sent(&without_folder),
+            request(Details::Open { url: Vec::new() }),
+            request(action("quit", &["/a"])),
+            request(action(OPEN_FOLDER, &[])),
+            request(action(OPEN_FOLDER, &[""])),
+            request(action(OPEN_FOLDER, &["a"])),
+            request(action(OPEN_FOLDER, &["%", "/a"])),
+        ] {
+            _ = f.app.dbus_activation(message);
+            assert_eq!(f.app.state.music_dir, f.dir.path());
+            assert_eq!((f.rows(), f.app.scan_request), ("ab".into(), 0));
+        }
+        // No such folder can exist.
+        _ = f
+            .app
+            .dbus_activation(request(action(OPEN_FOLDER, &["/a%00"])));
+        scanned(&mut f, 1, Path::new("/a\0"));
+        assert!(matches!(f.app.state.scan, ScanStatus::Failed(_)));
+    }
+
     /// Pretends to carry out the jobs that are due, and returns how many there were.
     fn covers_requested(f: &mut Fixture) -> usize {
         let jobs = f.app.cover_jobs();
@@ -1927,7 +2166,7 @@ mod tests {
         assert_eq!(covers_requested(&mut f), 0);
         // Files may have changed after a scan.
         f.app.in_view = 0..0;
-        f.send(Message::LibraryLoaded(library::scan(f.dir.path())));
+        f.send(Message::LibraryLoaded(0, library::scan(f.dir.path())));
         f.app.in_view = 1..2;
         assert_eq!(covers_requested(&mut f), 1);
         // Missing files have none to look for.
@@ -2206,6 +2445,7 @@ mod tests {
             let file = cosmic_config::Config::with_custom_path(APP_ID, Config::VERSION, path);
             let flags = Flags {
                 music_dir: dir.path().to_owned(),
+                open: None,
             };
             App::new(Core::default(), flags, None, Some(file.unwrap())).0
         };

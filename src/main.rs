@@ -16,8 +16,6 @@ mod playlists;
 mod queue;
 mod ui;
 
-use std::path::PathBuf;
-
 const USAGE: &str = "Usage: cadence [DIR]
 
 Plays the music in DIR, or in your music folder.";
@@ -41,14 +39,29 @@ fn main() -> cosmic::iced::Result {
         .init();
     i18n::init(&i18n_embed::DesktopLanguageRequester::requested_languages());
 
-    let dir = argument.map_or_else(library::default_dir, PathBuf::from);
-    // Tracks are identified by absolute paths.
-    let music_dir = std::path::absolute(&dir).unwrap_or(dir);
+    let flags = match argument {
+        // Tracks are identified by absolute paths, and an instance that is already running may
+        // have another working directory.
+        Some(dir) => match std::path::absolute(&dir) {
+            Ok(dir) => app::Flags::open(dir),
+            Err(why) => {
+                eprintln!("cadence: cannot open {}: {why}", dir.display());
+                std::process::exit(1);
+            }
+        },
+        None => {
+            let dir = library::default_dir();
+            app::Flags {
+                music_dir: std::path::absolute(&dir).unwrap_or(dir),
+                open: None,
+            }
+        }
+    };
 
     let settings = cosmic::app::Settings::default().size_limits(
         cosmic::iced::Limits::NONE
             .min_width(360.0)
             .min_height(320.0),
     );
-    cosmic::app::run_single_instance::<app::App>(settings, app::Flags { music_dir })
+    cosmic::app::run_single_instance::<app::App>(settings, flags)
 }

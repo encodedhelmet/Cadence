@@ -4,7 +4,7 @@
 
 mod formats;
 
-pub use formats::{Entry, Format, entries, write};
+pub use formats::{Entry, Format, entries, percent_encode, write};
 
 use crate::fl;
 use anyhow::Context;
