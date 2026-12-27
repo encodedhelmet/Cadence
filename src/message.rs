@@ -27,10 +27,14 @@ pub enum Message {
     PlayPause,
     Next,
     Previous,
-    /// The seek slider moved, in seconds.
+    /// The seek slider was dragged, in seconds.
     SeekPreview(f64),
     /// The seek slider was released.
     SeekCommit,
+    /// The seek slider was moved by this many seconds with the keyboard or the wheel.
+    SeekStep(f64),
+    /// No step has followed the one with this number for a while.
+    SeekStepped(u64),
     SeekTo(Duration),
     SetVolume(f64),
     ToggleMute,
