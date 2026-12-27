@@ -47,6 +47,8 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 
 - A track is identified by its absolute path (`TrackId`). Playlists may name files that no longer exist, and may hold a track more than once, so refer to entries by position.
 - Results can arrive late. Player events carry a generation, and scans and lyrics a request number; stale ones must be ignored. Do the same for new background work.
+- lofty leaves fields that it has no `ItemKey` for, such as `SYNCEDLYRICS`, out of a `Tag`. `metadata.rs` gets them back by converting the tag to its own format. Ordinary lyrics of MP3 files are `UnsyncLyrics`, not `Lyrics`.
+- lofty rejects a whole file for one malformed ID3 frame. Lyrics and covers are then read again leniently, but `metadata::read` must not do that: it falls back to GStreamer, which can read some dates that lofty would leave out.
 - Keep slow work, such as reading files, decoding pictures and using the network, out of `update` and the views.
 - Libraries can have ten thousand tracks. Use `VirtualList` for long lists, not libcosmic's own.
 - iced's image widget with `ContentFit::Cover` draws beyond its bounds. Crop pictures when loading them, as `covers.rs` does.
@@ -69,8 +71,9 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 ## Git and releases
 
 - Work on a branch and open a pull request against `main`.
-- Merge only when **every** check has finished and passed on the latest commit, package builds included. These take 20 to 30 minutes. A cancelled check has not passed. Never cancel a build; note that a new push cancels the running builds of the same branch.
+- Merge only when **every** check has finished and passed on the latest commit, package builds included. These take 20 to 30 minutes. A cancelled check has not passed. Never cancel a build; note that a new push cancels the running builds of the same branch. That includes `main`, so merge one pull request at a time and let `main` finish building before the next.
 - Delete the branch after merging.
+- Dependabot opens pull requests weekly, with libcosmic apart from the other crates. Push fixes to its branch. Before merging, look for changes in behavior that still compile: for lofty, write tests that pass on the old version first; for libcosmic, look at the app.
 - Never commit binaries, packages or a development environment. Packages are built by GitHub Actions and published only on the Releases page.
 - There is one RPM, built on Fedora 44. Do not add others.
 - Release only when asked. "Release a version" in `README.md` has the steps; also add a changelog entry in `packaging/debian/changelog` and `packaging/rpm/cadence.spec`. Pushing a `v*` tag publishes the release, so the version change must be merged first.
