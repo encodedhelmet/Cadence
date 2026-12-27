@@ -38,7 +38,7 @@ It follows the Elm architecture:
 | `ui/mod.rs` | Entry points of the views, and shared helpers |
 | `ui/tracks.rs`, `ui/browse.rs` | Track lists; the Albums and Artists pages |
 | `ui/now_playing.rs`, `ui/up_next.rs` | The bar at the bottom; the panel of what plays next |
-| `ui/lyrics.rs`, `follow.rs`, `lyric_row.rs`, `lyric_timing.rs` | Lyrics that follow the music |
+| `ui/lyrics.rs`, `follow.rs`, `lyric_row.rs`, `lyric_timing.rs`, `motion.rs` | Lyrics that follow the music |
 | `ui/virtual_list.rs` | A list that only builds the rows in view |
 
 Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, and saved online lyrics in `<cache dir>/com.github.encodedhelmet.Cadence/lyrics`.
@@ -47,6 +47,7 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 
 - A track is identified by its absolute path (`TrackId`). Playlists may name files that no longer exist, and may hold a track more than once, so refer to entries by position.
 - Results can arrive late. Player events carry a generation, and scans and lyrics a request number; stale ones must be ignored. Do the same for new background work.
+- Most lyrics only tell when a line starts. `lyrics/lines.rs` estimates when it ends, so that a long pause after it is shown as a break.
 - lofty leaves fields that it has no `ItemKey` for, such as `SYNCEDLYRICS`, out of a `Tag`. `metadata.rs` gets them back by converting the tag to its own format. Ordinary lyrics of MP3 files are `UnsyncLyrics`, not `Lyrics`.
 - lofty rejects a whole file for one malformed ID3 frame. Lyrics and covers are then read again leniently, but `metadata::read` must not do that: it falls back to GStreamer, which can read some dates that lofty would leave out.
 - Keep slow work, such as reading files, decoding pictures and using the network, out of `update` and the views.
