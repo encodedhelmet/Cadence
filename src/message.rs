@@ -43,8 +43,12 @@ pub enum Message {
     CycleRepeat,
     PlayNext(TrackId),
     Enqueue(TrackId),
+    /// Index into the queue. The entries before it are passed over.
+    SkipTo(usize),
     /// Index into the queue.
     RemoveFromQueue(usize),
+    /// Put what is still to come in another random order.
+    Reshuffle,
     ClearQueue,
 
     // Browsing
@@ -58,6 +62,8 @@ pub enum Message {
     OpenFolder(PathBuf),
     /// These rows, or albums, are in view.
     Scrolled(Range<usize>),
+    /// These rows of `State::up_next` are in view.
+    UpNextScrolled(Range<usize>),
 
     // Lyrics
     ToggleLyrics,

@@ -7,8 +7,8 @@ use crate::import::{self, parse::percent_decode};
 use crate::library::{self, Index, Query};
 use crate::message::Message;
 use crate::model::{
-    AlbumRow, DIALOG_INPUT, Dialog, LyricsStatus, Page, PlayStatus, RepeatMode, Row, SEARCH_INPUT,
-    ScanStatus, SortKey, State, Track, TrackId,
+    AlbumRow, ContextPage, DIALOG_INPUT, Dialog, LyricsStatus, Page, PlayStatus, RepeatMode, Row,
+    SEARCH_INPUT, ScanStatus, SortKey, State, Track, TrackId,
 };
 use crate::player::{Player, PlayerEvent, PlayerEventKind};
 use crate::playlists::{self, Store};
@@ -124,6 +124,8 @@ pub struct App {
 
     /// What the current page's list shows of its rows or albums.
     in_view: Range<usize>,
+    /// The same for the list of what is up next.
+    up_next_in_view: Range<usize>,
     scale: f32,
 
     /// Counts requests for lyrics.
@@ -207,7 +209,7 @@ impl Application for App {
     }
 
     fn footer(&self) -> Option<Element<'_, Message>> {
-        ui::footer(&self.state)
+        ui::footer(&self.state, self.shows_up_next())
     }
 
     fn dialog(&self) -> Option<Element<'_, Message>> {
@@ -370,6 +372,18 @@ impl App {
                 self.queue_changed();
                 return self.toast(fl!("toast-queued", title = title));
             }
+            Message::SkipTo(index) => {
+                if self.queue.skip_to(index) {
+                    self.failures = 0;
+                    return self.play_current();
+                }
+            }
+            Message::Reshuffle => {
+                self.queue.reshuffle();
+                self.state.playback.shuffle = true;
+                self.queue_changed();
+                return self.settings_changed();
+            }
             Message::RemoveFromQueue(index) => return self.remove_from_queue(index),
             Message::ClearQueue => {
                 self.queue.clear();
@@ -413,6 +427,7 @@ impl App {
             Message::OpenFolder(dir) => return self.open_folder(dir),
 
             Message::Scrolled(rows) => self.in_view = rows,
+            Message::UpNextScrolled(rows) => self.up_next_in_view = rows,
 
             // Lyrics
             Message::ToggleLyrics if self.state.lyrics.open => self.close_lyrics(),
@@ -589,6 +604,7 @@ impl App {
             seek_target: None,
             seek_revision: 0,
             in_view: 0..0,
+            up_next_in_view: 0..0,
             scale: 1.0,
             lyrics_request: 0,
             lyrics_search: None,
@@ -999,6 +1015,7 @@ impl App {
     fn queue_changed(&mut self) {
         self.state.playback.queue_index = self.queue.position();
         self.state.playback.queued = !self.queue.is_empty();
+        self.refresh_up_next();
         if self.state.page == Page::Queue {
             self.refresh();
         }
@@ -1074,6 +1091,7 @@ impl App {
             }
         }
         self.refresh();
+        self.refresh_up_next();
         self.state.covers.refresh();
         let art = Task::batch([failure, self.load_art()]);
         // The tags of the current track may have been edited.
@@ -1098,31 +1116,48 @@ impl App {
     }
 
     fn cover_jobs(&mut self) -> Vec<Job> {
+        let up_next = self.shows_up_next();
         let state = &mut self.state;
-        // The list may have become shorter since it was drawn.
-        let in_view = |len: usize| {
-            let end = self.in_view.end.min(len);
-            self.in_view.start.min(end)..end
+        // The lists may have become shorter since they were drawn.
+        let within = |range: &Range<usize>, len: usize| {
+            let end = range.end.min(len);
+            range.start.min(end)..end
         };
-        match state.page {
+        let of_rows = |rows: &'_ [Row]| -> Vec<(TrackId, Option<String>)> {
+            let wanted = rows.iter().filter(|row| row.available);
+            wanted
+                .map(|row| (row.track.id.clone(), row.track.album.clone()))
+                .collect()
+        };
+        let mut wanted = match state.page {
             Page::Artists => Vec::new(),
             Page::Albums => {
                 let rows = state.album_rows();
-                let entries = in_view(rows.len()).filter_map(|row| match rows.get(row) {
-                    AlbumRow::Entry(index) => Some(&state.albums[index]),
-                    _ => None,
-                });
-                let wanted = entries.map(|a| (&a.first, Some(a.album.as_str())));
-                state.covers.request(wanted)
+                within(&self.in_view, rows.len())
+                    .filter_map(|row| match rows.get(row) {
+                        AlbumRow::Entry(index) => Some(&state.albums[index]),
+                        _ => None,
+                    })
+                    .map(|album| (album.first.clone(), Some(album.album.clone())))
+                    .collect()
             }
-            _ => {
-                let rows = &state.rows[in_view(state.rows.len())];
-                let wanted = rows.iter().filter(|row| row.available);
-                state
-                    .covers
-                    .request(wanted.map(|row| (&row.track.id, row.track.album.as_deref())))
-            }
+            _ => of_rows(&state.rows[within(&self.in_view, state.rows.len())]),
+        };
+        if up_next {
+            let range = within(&self.up_next_in_view, state.up_next.len());
+            wanted.extend(of_rows(&state.up_next[range]));
         }
+        let wanted = wanted.iter().map(|(id, album)| (id, album.as_deref()));
+        state.covers.request(wanted)
+    }
+
+    fn shows_up_next(&self) -> bool {
+        self.core.show_context() && self.state.context_page == ContextPage::UpNext
+    }
+
+    fn refresh_up_next(&mut self) {
+        let mut rows = self.rows(self.queue.tracks().cloned(), &Query::default());
+        self.state.up_next = rows.split_off(self.queue.upcoming().min(rows.len()));
     }
 
     /// Recomputes what the current page lists.
@@ -1626,7 +1661,7 @@ mod tests {
             let renderer = Renderer::new(Font::default(), Pixels(14.0), Some("tiny-skia")).await;
             let mut renderer = renderer.unwrap();
             let size = Size::new(1000.0, 200.0);
-            let bar = ui::footer(&self.app.state).unwrap();
+            let bar = ui::footer(&self.app.state, false).unwrap();
             let mut bar = UserInterface::build(bar, size, Cache::new(), &mut renderer);
             let mut messages = Vec::new();
             // The button is in the middle, near the top.
@@ -2471,6 +2506,48 @@ mod tests {
         assert!(again.state.playback.shuffle && again.state.sort_descending);
         assert_eq!(again.state.playback.repeat, RepeatMode::All);
         assert!(!again.state.lyrics.online);
+    }
+
+    #[test]
+    fn up_next_follows_the_queue() {
+        let up_next = |f: &Fixture| -> String {
+            let rows = f.app.state.up_next.iter();
+            rows.map(|row| row.track.display_title()).collect()
+        };
+        let position = |f: &Fixture, title: &str| {
+            let mut rows = f.app.state.up_next.iter();
+            let row = rows.find(|row| row.track.display_title() == title);
+            row.unwrap().position
+        };
+        let mut f = Fixture::new("abcdefg");
+        assert_eq!(up_next(&f), "");
+        f.send(Message::PlayRow(1));
+        assert_eq!(up_next(&f), "cdefg");
+        // Neither the page nor a search has a say in it.
+        f.send(Message::Open(Page::Queue));
+        f.send(Message::Search("a".into()));
+        assert_eq!(up_next(&f), "cdefg");
+
+        f.send(Message::RemoveFromQueue(position(&f, "d")));
+        assert_eq!((up_next(&f).as_str(), f.current().as_str()), ("cefg", "b"));
+        f.send(Message::SkipTo(position(&f, "e")));
+        assert_eq!((up_next(&f).as_str(), f.current().as_str()), ("fg", "e"));
+        assert_eq!(f.status(), PlayStatus::Playing);
+
+        // It goes on playing, and the button for shuffling shows what happened.
+        f.send(Message::Reshuffle);
+        assert_eq!((up_next(&f).as_str(), f.current().as_str()), ("gf", "e"));
+        assert!(f.app.state.playback.shuffle && f.app.config.shuffle);
+        f.send(Message::ToggleShuffle);
+        assert_eq!((up_next(&f).as_str(), f.current().as_str()), ("fg", "e"));
+
+        f.send(Message::Next);
+        f.send(Message::Next);
+        assert_eq!((up_next(&f).as_str(), f.current().as_str()), ("", "g"));
+        f.send(Message::SkipTo(99));
+        assert_eq!(f.current(), "g");
+        f.send(Message::ClearQueue);
+        assert_eq!(up_next(&f), "");
     }
 
     #[test]

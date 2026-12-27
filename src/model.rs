@@ -148,6 +148,7 @@ pub enum ContextPage {
     About,
     TrackDetails(TrackIdOrNone),
     Settings,
+    UpNext,
 }
 pub type TrackIdOrNone = Option<TrackId>;
 
@@ -248,6 +249,8 @@ pub struct State {
     /// Filtered by `search` too. Singles come after the others.
     pub albums: Vec<AlbumEntry>,
     pub artists: Vec<ArtistEntry>,
+    /// What the queue plays after the current track, in that order, whatever the search is.
+    pub up_next: Vec<Row>,
     pub search: String,
     pub search_active: bool,
     pub sort: SortKey,

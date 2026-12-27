@@ -17,6 +17,7 @@ pub const PLAY: &str = "media-playback-start-symbolic";
 pub const PLAYLIST: &str = "playlist-symbolic";
 pub const PREVIOUS: &str = "media-skip-backward-symbolic";
 pub const QUEUE: &str = "playlist-symbolic";
+pub const REMOVE: &str = "window-close-symbolic";
 pub const RENAME: &str = "edit-symbolic";
 pub const RESCAN: &str = "view-refresh-symbolic";
 pub const SEARCH: &str = "system-search-symbolic";

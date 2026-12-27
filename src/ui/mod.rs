@@ -19,6 +19,7 @@ mod placeholder;
 mod seek_steps;
 mod settings;
 mod tracks;
+mod up_next;
 mod virtual_list;
 
 use crate::message::Message;
@@ -44,8 +45,8 @@ pub fn content(state: &State) -> Element<'_, Message> {
 }
 
 /// The now-playing bar at the bottom of the window.
-pub fn footer(state: &State) -> Option<Element<'_, Message>> {
-    Some(now_playing::view(state))
+pub fn footer(state: &State, up_next_open: bool) -> Option<Element<'_, Message>> {
+    Some(now_playing::view(state, up_next_open))
 }
 
 pub fn header_start(state: &State) -> Vec<Element<'_, Message>> {
@@ -81,6 +82,9 @@ pub fn context_drawer<'a>(
             widget::context_drawer(details::view(state, id.as_ref()), close)
                 .title(crate::fl!("track-details"))
         }
+        ContextPage::UpNext => widget::context_drawer(up_next::view(state), close)
+            .title(crate::fl!("up-next"))
+            .header(up_next::header(state)),
         ContextPage::Settings => {
             widget::context_drawer(settings::view(state), close).title(crate::fl!("settings"))
         }

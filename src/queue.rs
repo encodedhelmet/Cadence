@@ -256,6 +256,36 @@ impl Queue {
         true
     }
 
+    /// Makes the entry at `index` in play order current, passing over those before it.
+    pub fn skip_to(&mut self, index: usize) -> bool {
+        if index >= self.order.len() {
+            return false;
+        }
+        if let Some(position) = self.position.filter(|position| *position != index) {
+            self.record(position);
+        }
+        self.position = Some(index);
+        true
+    }
+
+    /// Index in play order of the first entry that is still to come.
+    pub fn upcoming(&self) -> usize {
+        self.position.map_or(0, |position| position + 1)
+    }
+
+    /// Puts the entries still to come in another random order. This turns shuffle on, so that
+    /// turning it off returns to the order the tracks were queued in.
+    pub fn reshuffle(&mut self) {
+        self.shuffle = true;
+        let start = self.upcoming();
+        let before = self.order[start..].to_vec();
+        self.order[start..].shuffle(&mut self.rng);
+        // With few entries, chance often leaves them as they were.
+        if self.order[start..] == before && !before.is_empty() {
+            self.order[start..].rotate_left(1);
+        }
+    }
+
     /// Inserts a track right after the current one.
     pub fn play_next(&mut self, track: TrackId) {
         let entry = self.entry(track);
@@ -552,6 +582,50 @@ mod tests {
             assert!(played.insert(current(&q)));
         }
         assert_eq!(played.len(), 10);
+    }
+
+    #[test]
+    fn skipping_passes_over_entries() {
+        for shuffle in [false, true] {
+            let mut q = queue(6, shuffle, Some(0), 3);
+            let order = listing(&q);
+            assert!(!q.skip_to(6));
+            assert!(q.skip_to(3));
+            assert_eq!((current(&q), q.upcoming()), (order[3].clone(), 4));
+            assert_eq!(listing(&q), order);
+            // Back to where the user skipped from, and forward again.
+            assert!(q.previous(RepeatMode::Off));
+            assert_eq!(current(&q), order[0]);
+            if shuffle {
+                assert!(q.advance(RepeatMode::Off, true));
+                assert_eq!(current(&q), order[3]);
+            }
+        }
+    }
+
+    #[test]
+    fn reshuffling_only_moves_what_is_to_come() {
+        for shuffle in [false, true] {
+            for seed in 0..50 {
+                let mut q = queue(5, shuffle, Some(0), seed);
+                q.advance(RepeatMode::Off, true);
+                q.advance(RepeatMode::Off, true);
+                let before = listing(&q);
+                q.reshuffle();
+                let after = listing(&q);
+                assert_eq!(after[..3], before[..3]);
+                assert_eq!(current(&q), before[2]);
+                // Only two are left, so the other order is the only change there can be.
+                assert_eq!(after[3..], [before[4].clone(), before[3].clone()]);
+                q.set_shuffle(false);
+                assert_eq!(listing(&q), ids(&[0, 1, 2, 3, 4]));
+                assert_eq!(current(&q), before[2]);
+            }
+        }
+        let mut q = queue(1, false, None, 0);
+        q.reshuffle();
+        assert_eq!(listing(&q), ids(&[0]));
+        Queue::default().reshuffle();
     }
 
     #[test]
