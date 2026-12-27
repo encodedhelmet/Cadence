@@ -12,17 +12,12 @@ use std::sync::LazyLock;
 
 /// Applies the requested language(s) to requested translations from the `fl!()` macro.
 pub fn init(requested_languages: &[LanguageIdentifier]) {
-    if let Err(why) = localizer().select(requested_languages) {
+    let localizer = DefaultLocalizer::new(&*LANGUAGE_LOADER, &Localizations);
+    if let Err(why) = localizer.select(requested_languages) {
         eprintln!("error while loading fluent localizations: {why}");
     }
     // Some fonts show the invisible marks around inserted text as boxes.
     LANGUAGE_LOADER.set_use_isolating(false);
-}
-
-// Get the `Localizer` to be used for localizing this library.
-#[must_use]
-pub fn localizer() -> Box<dyn Localizer> {
-    Box::from(DefaultLocalizer::new(&*LANGUAGE_LOADER, &Localizations))
 }
 
 #[derive(RustEmbed)]

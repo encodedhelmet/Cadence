@@ -23,7 +23,7 @@ It follows the Elm architecture:
 1. `src/model.rs`: `State` holds everything the interface shows. It is plain data.
 2. `src/ui/`: views are pure functions of `State`. They emit messages and change nothing.
 3. `src/message.rs`: `Message` is the contract between the interface and the engine.
-4. `src/app.rs`: `App` owns the state, player, queue, playlists and settings. `App::handle` handles each message and returns tasks for slow work.
+4. `src/app/`: `App` owns the state, player, queue, playlists and settings. `App::handle` in `mod.rs` handles each message and returns tasks for slow work. What takes more than a few lines is in the module for its topic, such as `playback.rs`.
 
 | Module | Purpose |
 | --- | --- |
@@ -35,6 +35,7 @@ It follows the Elm architecture:
 | `import/`, `export/` | M3U8, M3U, PLS, XSPF and WPL files |
 | `lyrics/` | Lyrics beside the track, in its tags, saved earlier, or from LRCLIB |
 | `config.rs` | Settings, kept by cosmic-config |
+| `files.rs` | Replaces a file as a whole: playlists, exports and saved lyrics |
 | `ui/mod.rs` | Entry points of the views, and shared helpers |
 | `ui/tracks.rs`, `ui/browse.rs` | Track lists; the Albums and Artists pages |
 | `ui/now_playing.rs`, `ui/up_next.rs` | The bar at the bottom; the panel of what plays next |
@@ -67,7 +68,7 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 - Take colors, spacing and corner radii from the theme; do not hard-code them. Icons are named in `ui/icons.rs` and must exist in the COSMIC icon theme.
 - Give icon buttons a label with `icon_button`, for the tooltip and screen readers.
 - Start source files with `// SPDX-License-Identifier: GPL-3.0-only`, followed by a `//!` line on the module's purpose.
-- Add tests for changes in behavior. `app.rs` has a `Fixture` that sends messages to a real `App` with a silent player.
+- Add tests for changes in behavior. `app/tests/mod.rs` has a `Fixture` that sends messages to a real `App` with a silent player.
 - Update `README.md` when features change.
 
 ## Git and releases
@@ -87,4 +88,3 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 - The whole folder is scanned at each start.
 - Playlists are saved on the interface thread.
 - Search is sensitive to accents.
-- `app.rs` is too large; put new logic in its own module where possible.

@@ -145,10 +145,10 @@ pub enum Page {
 pub enum ContextPage {
     #[default]
     About,
-    TrackDetails(TrackIdOrNone),
+    /// Of the track now playing if there is no ID.
+    TrackDetails(Option<TrackId>),
     Settings,
 }
-pub type TrackIdOrNone = Option<TrackId>;
 
 /// A modal dialog. A `String` is the current text of its name field.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -280,6 +280,10 @@ impl State {
                 Page::Albums | Page::Artists => !self.library.is_empty(),
                 _ => self.rows.iter().any(|row| row.available),
             }
+    }
+
+    pub fn playlist(&self, id: PlaylistId) -> Option<&Playlist> {
+        self.playlists.iter().find(|playlist| playlist.id == id)
     }
 
     /// The rows of the Albums page. There are only headings if there are singles.

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+//! Starts the application, or passes a folder to the one that is already running.
+
 mod app;
 mod config;
 mod covers;

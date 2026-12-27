@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The contract between the interface, which emits these, and `app.rs`, which handles them.
+//! The contract between the interface, which emits these, and `app`, which handles them.
 
 use crate::config::Config;
 use crate::covers::{Art, Loaded};

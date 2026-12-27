@@ -3,7 +3,9 @@
 //! What the queue plays next: a panel beside the page, or in place of it in a narrow window.
 
 use super::virtual_list::VirtualList;
-use super::{artwork, ellipsized, format, icon_button, icons, placeholder, row_class};
+use super::{
+    artwork, ellipsized, format, icon_button, icons, placeholder, row_class, subtitle, with_tooltip,
+};
 use crate::covers::BANNER_RATIO;
 use crate::fl;
 use crate::message::Message;
@@ -193,24 +195,13 @@ fn row(state: &State, index: usize) -> Element<'_, Message> {
         .padding(8)
         .class(theme::Button::Icon)
         .on_press(Message::RemoveFromQueue(entry.position));
-    let remove = widget::container(widget::tooltip(
-        remove,
-        widget::text::body(label),
-        widget::tooltip::Position::Top,
-    ))
-    .padding([0, 4])
-    .align_x(Alignment::End)
-    .align_y(Alignment::Center)
-    .width(Length::Fill)
-    .height(Length::Fill);
+    let remove = widget::container(with_tooltip(remove, label))
+        .padding([0, 4])
+        .align_x(Alignment::End)
+        .align_y(Alignment::Center)
+        .width(Length::Fill)
+        .height(Length::Fill);
     stack![skip, remove].into()
-}
-
-fn subtitle(track: &Track) -> String {
-    format::join([
-        track.artist.clone().unwrap_or_default(),
-        track.album.clone().unwrap_or_default(),
-    ])
 }
 
 /// For what matters less than the titles.

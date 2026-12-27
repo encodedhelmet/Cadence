@@ -9,7 +9,7 @@ mod dialogs;
 mod follow;
 mod format;
 mod header;
-mod icons;
+pub mod icons;
 mod lyric_row;
 mod lyric_timing;
 mod lyrics;
@@ -24,7 +24,7 @@ mod up_next;
 mod virtual_list;
 
 use crate::message::Message;
-use crate::model::{ContextPage, Page, State};
+use crate::model::{ContextPage, Page, State, Track};
 use cosmic::iced::core::text::{Ellipsize, EllipsizeHeightLimit, Wrapping};
 use cosmic::iced::{Length, Padding, Size};
 use cosmic::widget::{self, ContextDrawer, Text};
@@ -36,7 +36,11 @@ pub const LARGEST_COVER: f32 = up_next::WIDTH;
 /// Below this width of the content area, the list of what is up next takes the place of the page.
 pub const SPLIT_WIDTH: f32 = 640.0;
 
+pub use dialogs::view as dialog;
+pub use header::{end as header_end, start as header_start};
 pub use lyric_timing::cues as lyrics_cues;
+pub use menus::navigation as nav_context_menu;
+pub use now_playing::view as footer;
 
 /// The main content area.
 pub fn content(state: &State) -> Element<'_, Message> {
@@ -63,30 +67,6 @@ fn page(state: &State) -> Element<'_, Message> {
         Page::Artists => browse::artists(state),
         _ => tracks::view(state),
     }
-}
-
-/// The now-playing bar at the bottom of the window.
-pub fn footer(state: &State) -> Option<Element<'_, Message>> {
-    Some(now_playing::view(state))
-}
-
-pub fn header_start(state: &State) -> Vec<Element<'_, Message>> {
-    header::start(state)
-}
-
-pub fn header_end(state: &State) -> Vec<Element<'_, Message>> {
-    header::end(state)
-}
-
-/// The menus that a right click opens in the navigation bar.
-pub fn nav_context_menu(
-    nav: &widget::nav_bar::Model,
-) -> Vec<widget::menu::Tree<cosmic::Action<Message>>> {
-    menus::navigation(nav)
-}
-
-pub fn dialog(state: &State) -> Option<Element<'_, Message>> {
-    dialogs::view(state)
 }
 
 pub fn context_drawer<'a>(
@@ -125,6 +105,19 @@ fn icon_button<'a>(
         .name(label.clone())
         .tooltip(label)
         .on_press_maybe(message)
+}
+
+fn with_tooltip<'a>(
+    content: impl Into<Element<'a, Message>>,
+    label: String,
+) -> Element<'a, Message> {
+    let position = widget::tooltip::Position::Top;
+    widget::tooltip(content, widget::text::body(label), position).into()
+}
+
+/// The artist and album, as far as they are known.
+fn subtitle(track: &Track) -> String {
+    format::join([&track.artist, &track.album].map(|text| text.clone().unwrap_or_default()))
 }
 
 /// The style of a list row that can be pressed.

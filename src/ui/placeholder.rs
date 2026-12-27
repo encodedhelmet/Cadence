@@ -6,8 +6,7 @@ use super::icons;
 use crate::fl;
 use crate::message::Message;
 use crate::model::{Page, ScanStatus, State};
-use cosmic::iced::Alignment;
-use cosmic::iced::Length;
+use cosmic::iced::{Alignment, Length};
 use cosmic::{Element, theme, widget};
 
 /// For pages that show the library.
@@ -54,9 +53,7 @@ pub fn tracks(state: &State) -> Element<'_, Message> {
         ),
         Page::Playlist(id) => {
             let empty = state
-                .playlists
-                .iter()
-                .find(|playlist| playlist.id == id)
+                .playlist(id)
                 .is_none_or(|playlist| playlist.tracks.is_empty());
             if !empty && searching(state) {
                 no_results(state)

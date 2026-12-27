@@ -3,10 +3,10 @@
 //! Menus. Built from `menu::Tree` directly, because `menu::items` needs `Copy` actions and ours
 //! carry track paths.
 
-use super::{ellipsized, icons};
+use super::{ellipsized, icons, with_tooltip};
 use crate::fl;
 use crate::message::Message;
-use crate::model::{ContextPage, Page, Row, SortKey, State};
+use crate::model::{ContextPage, Page, Row, ScanStatus, SortKey, State};
 use cosmic::iced::Length;
 use cosmic::widget::menu::{self, Tree};
 use cosmic::widget::{self, RcElementWrapper, nav_bar};
@@ -82,13 +82,7 @@ pub fn icon_menu(
         .padding(super::header::BUTTON_PADDING)
         .class(theme::Button::MenuRoot);
     let root = Tree::with_children(RcElementWrapper::new(button.into()), children);
-    let bar = bar(vec![root], width);
-    widget::tooltip(
-        bar,
-        widget::text::body(tooltip),
-        widget::tooltip::Position::Top,
-    )
-    .into()
+    with_tooltip(bar(vec![root], width), tooltip)
 }
 
 fn bar(roots: Vec<Tree<Message>>, width: u16) -> menu::MenuBar<Message> {
@@ -99,52 +93,46 @@ fn bar(roots: Vec<Tree<Message>>, width: u16) -> menu::MenuBar<Message> {
 
 /// The menus at the start of the header, for as much width as there is.
 pub fn header(state: &State, width: f32) -> Element<'static, Message> {
-    let library = vec![
+    // Tracks are looked up in the library, so that has to be complete for an import.
+    let idle = state.scan != ScanStatus::Scanning;
+    let mut library = vec![
         item(
             fl!("new-playlist"),
             Some(Message::NewPlaylistDialog(Vec::new())),
         ),
-        // Tracks are looked up in the library, so that has to be complete.
         item(
             fl!("import-playlist"),
-            (state.scan != crate::model::ScanStatus::Scanning).then_some(Message::ImportPlaylists),
+            idle.then_some(Message::ImportPlaylists),
+        ),
+        item(fl!("rescan"), idle.then_some(Message::Rescan)),
+    ];
+    let narrow = width < 160.0;
+    if narrow {
+        library.push(folder(fl!("sort"), sort(state)));
+    }
+    library.extend([
+        divider(),
+        item(
+            fl!("settings"),
+            Some(Message::ToggleContext(ContextPage::Settings)),
         ),
         item(
-            fl!("rescan"),
-            (state.scan != crate::model::ScanStatus::Scanning).then_some(Message::Rescan),
+            fl!("about"),
+            Some(Message::ToggleContext(ContextPage::About)),
         ),
-    ];
-    let settings = item(
-        fl!("settings"),
-        Some(Message::ToggleContext(ContextPage::Settings)),
-    );
-    let about = item(
-        fl!("about"),
-        Some(Message::ToggleContext(ContextPage::About)),
-    );
-
-    if width < 160.0 {
-        let mut children = library;
-        children.push(folder(fl!("sort"), sort(state)));
-        children.push(divider());
-        children.extend([settings, about]);
-        return icon_menu(icons::MENU, fl!("menu"), children, NARROW_HEADER_WIDTH);
+    ]);
+    if narrow {
+        return icon_menu(icons::MENU, fl!("menu"), library, NARROW_HEADER_WIDTH);
     }
 
-    let mut children = library;
-    children.push(divider());
-    children.extend([settings, about]);
     let root = |label: String, children| {
         Tree::with_children(RcElementWrapper::new(menu::root(label).into()), children)
     };
-    bar(
-        vec![
-            root(fl!("library"), children),
-            root(fl!("sort"), sort(state)),
-        ],
-        WIDTH,
-    )
-    .into()
+    let roots = vec![
+        root(fl!("library"), library),
+        root(fl!("sort"), sort(state)),
+    ];
+    bar(roots, WIDTH).into()
 }
 
 /// Whether the user can choose the order of the page's tracks.
@@ -208,25 +196,18 @@ pub fn row(state: &State, row: &Row) -> Vec<Tree<Message>> {
         ]);
     }
 
+    if !items.is_empty() && matches!(state.page, Page::Queue | Page::Playlist(_)) {
+        items.push(divider());
+    }
     match state.page {
         Page::Queue => {
-            if !items.is_empty() {
-                items.push(divider());
-            }
             items.push(item(
                 fl!("remove-from-queue"),
                 Some(Message::RemoveFromQueue(row.position)),
             ));
         }
         Page::Playlist(playlist) => {
-            if !items.is_empty() {
-                items.push(divider());
-            }
-            let len = state
-                .playlists
-                .iter()
-                .find(|p| p.id == playlist)
-                .map_or(0, |p| p.tracks.len());
+            let len = state.playlist(playlist).map_or(0, |p| p.tracks.len());
             // Neighbours are hidden while searching, so moving by one would look like nothing.
             let movable = state.search.is_empty();
             let move_by = |offset| Message::MoveInPlaylist(playlist, row.position, offset);
