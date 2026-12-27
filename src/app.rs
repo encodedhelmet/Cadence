@@ -647,6 +647,10 @@ impl App {
     }
 
     fn play_pause(&mut self) -> Task<Message> {
+        // The shortcut works exactly when the button does.
+        if !self.state.can_play() {
+            return Task::none();
+        }
         match self.state.playback.status {
             PlayStatus::Playing => {
                 if let Some(player) = &self.player {
@@ -904,6 +908,7 @@ impl App {
 
     fn queue_changed(&mut self) {
         self.state.playback.queue_index = self.queue.position();
+        self.state.playback.queued = !self.queue.is_empty();
         if self.state.page == Page::Queue {
             self.refresh();
         }
@@ -1403,6 +1408,10 @@ impl App {
 mod tests {
     use super::*;
     use crate::player::tests::{next_event, silent_player, wav};
+    use cosmic::Renderer;
+    use cosmic::iced::advanced::{clipboard, renderer::Headless};
+    use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
+    use cosmic::iced::{Font, Pixels, Point, Size, mouse};
     use std::fs;
     use std::path::Path;
 
@@ -1488,6 +1497,87 @@ mod tests {
                 generation,
                 kind: PlayerEventKind::Error("gone".into()),
             }));
+        }
+
+        /// Clicks the play button, and returns whether it was enabled.
+        async fn click_play(&mut self) -> bool {
+            let renderer = Renderer::new(Font::default(), Pixels(14.0), Some("tiny-skia")).await;
+            let mut renderer = renderer.unwrap();
+            let size = Size::new(1000.0, 200.0);
+            let bar = ui::footer(&self.app.state).unwrap();
+            let mut bar = UserInterface::build(bar, size, Cache::new(), &mut renderer);
+            let mut messages = Vec::new();
+            // The button is in the middle, near the top.
+            let position = Point::new(size.width / 2.0, 24.0);
+            for event in [
+                mouse::Event::CursorMoved { position },
+                mouse::Event::ButtonPressed(mouse::Button::Left),
+                mouse::Event::ButtonReleased(mouse::Button::Left),
+            ] {
+                _ = bar.update(
+                    &[Event::Mouse(event)],
+                    mouse::Cursor::Available(position),
+                    &mut renderer,
+                    &mut clipboard::Null,
+                    &mut messages,
+                );
+            }
+            drop(bar);
+            let enabled = !messages.is_empty();
+            for message in messages {
+                self.send(message);
+            }
+            enabled
+        }
+    }
+
+    #[tokio::test]
+    async fn play_button_does_the_same_as_the_shortcut() {
+        // The library, the page, the search, what waits in the queue, and what should play.
+        for (names, page, search, queued, plays) in [
+            ("ab", Page::Songs, "", "", "a"),
+            ("ab", Page::Songs, "b", "", "b"),
+            ("ab", Page::Songs, "x", "", ""),
+            ("ab", Page::Albums, "", "", "a"),
+            ("ab", Page::Albums, "x", "", "a"),
+            ("ab", Page::Artists, "", "", "a"),
+            ("ab", Page::Artists, "x", "", "a"),
+            ("ab", Page::Queue, "", "", ""),
+            ("ab", Page::Playlist(1), "", "", ""),
+            // The queue goes first, even if the page does not show it.
+            ("ab", Page::Queue, "", "b", "b"),
+            ("ab", Page::Queue, "x", "b", "b"),
+            ("ab", Page::Songs, "", "b", "b"),
+            ("ab", Page::Songs, "x", "b", "b"),
+            ("ab", Page::Albums, "", "b", "b"),
+            ("", Page::Songs, "", "", ""),
+            ("", Page::Albums, "", "", ""),
+            ("", Page::Artists, "", "", ""),
+            ("", Page::Queue, "", "", ""),
+        ] {
+            let case = format!("{names:?}, {page:?}, {search:?}, {queued:?}");
+            for button in [true, false] {
+                let mut f = Fixture::new(names);
+                // A playlist of nothing but a missing file.
+                f.app.state.playlists = vec![crate::model::Playlist {
+                    id: 1,
+                    name: String::new(),
+                    tracks: vec!["/gone.wav".into()],
+                }];
+                f.send(Message::Open(page.clone()));
+                f.send(Message::Search(search.into()));
+                if !queued.is_empty() {
+                    f.send(Message::Enqueue(f.id(queued)));
+                }
+                if button {
+                    assert_eq!(f.click_play().await, !plays.is_empty(), "{case}");
+                } else {
+                    f.send(Message::PlayPause);
+                }
+                assert_eq!(f.current(), plays, "{case}");
+                let playing = f.status() == PlayStatus::Playing;
+                assert_eq!(playing, !plays.is_empty(), "{case}");
+            }
         }
     }
 

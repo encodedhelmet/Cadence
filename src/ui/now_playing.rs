@@ -140,16 +140,7 @@ fn transport(state: &State, narrow: bool) -> Element<'_, Message> {
     let playback = &state.playback;
     let loaded = playback.current.is_some();
     let playing = playback.status == PlayStatus::Playing;
-    // With nothing loaded, play starts the visible list.
-    let play = if loaded {
-        Some(Message::PlayPause)
-    } else {
-        state
-            .rows
-            .iter()
-            .any(|row| row.available)
-            .then_some(Message::PlayAll)
-    };
+    let play = state.can_play().then_some(Message::PlayPause);
     let (icon, label) = if playing {
         (icons::PAUSE, fl!("pause"))
     } else {

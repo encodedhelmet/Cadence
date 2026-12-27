@@ -199,6 +199,8 @@ pub struct Playback {
     pub current: Option<Arc<Track>>,
     /// Index of the current entry in the queue page's rows.
     pub queue_index: Option<usize>,
+    /// Whether the queue has any tracks.
+    pub queued: bool,
     /// Shown position. Follows the slider while the user drags it.
     pub position: Duration,
     pub duration: Option<Duration>,
@@ -267,6 +269,16 @@ pub enum AlbumRow {
 }
 
 impl State {
+    /// Whether there is anything for `Message::PlayPause` to play or pause.
+    pub fn can_play(&self) -> bool {
+        self.playback.queued
+            || match self.page {
+                // These pages list no tracks, so everything is played.
+                Page::Albums | Page::Artists => !self.library.is_empty(),
+                _ => self.rows.iter().any(|row| row.available),
+            }
+    }
+
     /// The rows of the Albums page. There are only headings if there are singles.
     pub fn album_rows(&self) -> AlbumRows {
         AlbumRows {
