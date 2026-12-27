@@ -127,6 +127,8 @@ pub struct App {
     seek_target: Option<Duration>,
     /// Counts movements of the seek slider.
     seek_revision: u64,
+    /// Counts requests for the cover of the current track.
+    art_request: u64,
 
     /// What the current page's list shows of its rows or albums.
     in_view: Range<usize>,
@@ -295,7 +297,7 @@ impl Application for App {
                 } else {
                     Arc::default()
                 };
-                subscriptions.push(player.ticks(cues).map(Message::Tick));
+                subscriptions.push(player.ticks(cues).map(Message::Player));
             }
         }
         Subscription::batch(subscriptions)
@@ -553,24 +555,14 @@ impl App {
             Message::LibraryLoaded(request, result) => {
                 return self.library_loaded(request, result);
             }
-            Message::ArtLoaded(id, art) => {
-                let current = self.state.playback.current.as_ref();
-                if current.is_some_and(|track| track.id == id) {
+            Message::ArtLoaded(request, art) => {
+                if request == self.art_request {
                     self.state.playback.art = art;
                 }
             }
             Message::CoversLoaded(loaded) => self.state.covers.finish(loaded),
             Message::LyricsLoaded(request, result) => self.lyrics_loaded(request, result),
             Message::Player(event) => return self.player_event(event),
-            Message::Tick(position) => {
-                if !position.is_zero() {
-                    self.failures = 0;
-                    self.going_back = None;
-                }
-                if self.seek_target.is_none() && self.state.playback.status == PlayStatus::Playing {
-                    self.state.playback.position = position;
-                }
-            }
             Message::ConfigChanged(config) => {
                 let echo = self.config_unsaved
                     || self
@@ -628,6 +620,7 @@ impl App {
             going_back: None,
             seek_target: None,
             seek_revision: 0,
+            art_request: 0,
             in_view: 0..0,
             up_next_in_view: 0..0,
             scale: 1.0,
@@ -862,6 +855,9 @@ impl App {
 
     /// Loads the cover of the current track.
     fn load_art(&mut self) -> Task<Message> {
+        // Answers to earlier requests no longer count.
+        self.art_request += 1;
+        let request = self.art_request;
         let Some(track) = &self.state.playback.current else {
             self.state.playback.art = None;
             return Task::none();
@@ -870,10 +866,9 @@ impl App {
         let id = track.id.clone();
         let scale = self.scale;
         cosmic::task::future(async move {
-            let track = id.clone();
-            let load = move || covers::load(track, ui::LARGEST_COVER, scale).map(Art::new);
+            let load = move || covers::load(id, ui::LARGEST_COVER, scale).map(Art::new);
             let art = tokio::task::spawn_blocking(load).await;
-            Message::ArtLoaded(id, art.ok().flatten())
+            Message::ArtLoaded(request, art.ok().flatten())
         })
     }
 
@@ -977,6 +972,16 @@ impl App {
                     return toast;
                 }
                 Task::batch([toast, self.track_failed()])
+            }
+            PlayerEventKind::Position(position) => {
+                if !position.is_zero() {
+                    self.failures = 0;
+                    self.going_back = None;
+                }
+                if self.seek_target.is_none() && self.state.playback.status == PlayStatus::Playing {
+                    self.state.playback.position = position;
+                }
+                Task::none()
             }
             PlayerEventKind::DurationChanged => {
                 if let Some(duration) = player.duration() {
@@ -1609,7 +1614,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::player::tests::{next_event, silent_player, wav};
+    use crate::player::tests::{next_event, silent_player, wait_for_position, wav};
     use cosmic::Renderer;
     use cosmic::iced::advanced::{clipboard, renderer::Headless};
     use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
@@ -1684,22 +1689,31 @@ mod tests {
             }
         }
 
+        fn player(&self) -> &Player {
+            self.app.player.as_ref().unwrap()
+        }
+
+        fn play_past(&self, position: Duration) {
+            wait_for_position(self.player(), position);
+        }
+
+        /// Reports something about the loaded track.
+        fn report(&mut self, kind: PlayerEventKind) {
+            let generation = self.player().generation();
+            self.send(Message::Player(PlayerEvent { generation, kind }));
+        }
+
         fn end_track(&mut self) {
-            let player = self.app.player.as_ref().unwrap();
-            let generation = player.generation();
-            crate::player::tests::wait_for_position(player, Duration::from_millis(1));
-            self.send(Message::Player(PlayerEvent {
-                generation,
-                kind: PlayerEventKind::EndOfTrack,
-            }));
+            self.play_past(Duration::from_millis(1));
+            self.report(PlayerEventKind::EndOfTrack);
         }
 
         fn fail_track(&mut self) {
-            let generation = self.app.player.as_ref().unwrap().generation();
-            self.send(Message::Player(PlayerEvent {
-                generation,
-                kind: PlayerEventKind::Error("gone".into()),
-            }));
+            self.report(PlayerEventKind::Error("gone".into()));
+        }
+
+        fn tick(&mut self, seconds: u64) {
+            self.report(PlayerEventKind::Position(Duration::from_secs(seconds)));
         }
 
         /// Clicks the play button, and returns whether it was enabled.
@@ -1822,14 +1836,12 @@ mod tests {
     fn previous_restarts_after_a_while() {
         let mut f = Fixture::new("ab");
         f.send(Message::PlayRow(1));
-        let player = f.app.player.as_ref().unwrap();
-        crate::player::tests::wait_for_position(player, Duration::from_millis(1));
+        f.play_past(Duration::from_millis(1));
         f.send(Message::SeekPreview(10.0));
-        f.send(Message::Tick(Duration::from_secs(1)));
+        f.tick(1);
         assert_eq!(f.app.state.playback.position, Duration::from_secs(10));
         f.send(Message::SeekCommit);
-        let player = f.app.player.as_ref().unwrap();
-        crate::player::tests::wait_for_position(player, Duration::from_secs(9));
+        f.play_past(Duration::from_secs(9));
         f.send(Message::Previous);
         assert_eq!(f.current(), "b");
         assert_eq!(f.app.state.playback.position, Duration::ZERO);
@@ -1842,8 +1854,7 @@ mod tests {
     fn steps_of_the_slider_seek() {
         let mut f = Fixture::new("ab");
         f.send(Message::PlayRow(0));
-        let player = f.app.player.as_ref().unwrap();
-        crate::player::tests::wait_for_position(player, Duration::from_millis(1));
+        f.play_past(Duration::from_millis(1));
         let shown = |f: &Fixture| f.app.state.playback.position;
         // Each step builds on the one before, and only the last one seeks.
         f.send(Message::SeekStep(5.0));
@@ -1853,10 +1864,9 @@ mod tests {
         assert_eq!(f.app.seek_target, Some(Duration::from_secs(10)));
         f.send(Message::SeekStepped(f.app.seek_revision));
         assert_eq!(f.app.seek_target, None);
-        let player = f.app.player.as_ref().unwrap();
-        crate::player::tests::wait_for_position(player, Duration::from_secs(10));
+        f.play_past(Duration::from_secs(10));
         // The position goes on.
-        f.send(Message::Tick(Duration::from_secs(11)));
+        f.tick(11);
         assert_eq!(shown(&f), Duration::from_secs(11));
 
         // Dragging right after a step seeks on release only.
@@ -1921,11 +1931,7 @@ mod tests {
         // Some just end instead.
         f.send(Message::PlayRow(1));
         f.send(Message::PlayPause);
-        let generation = f.app.player.as_ref().unwrap().generation();
-        f.send(Message::Player(PlayerEvent {
-            generation,
-            kind: PlayerEventKind::EndOfTrack,
-        }));
+        f.report(PlayerEventKind::EndOfTrack);
         assert_eq!((f.current(), f.status()), ("B".into(), PlayStatus::Stopped));
 
         let mut f = Fixture::new("A");
@@ -2043,7 +2049,7 @@ mod tests {
         f.settle();
         assert_eq!(f.current(), "b");
         // It has played, but the rest of it is broken.
-        f.send(Message::Tick(Duration::from_secs(1)));
+        f.tick(1);
         _ = f.app.track_failed();
         f.settle();
         assert_eq!(f.current(), "d");
@@ -2374,13 +2380,44 @@ mod tests {
     fn stale_events_are_ignored() {
         let mut f = Fixture::new("ab");
         f.send(Message::PlayRow(0));
-        let generation = f.app.player.as_ref().unwrap().generation();
-        f.send(Message::PlayRow(0));
-        f.send(Message::Player(PlayerEvent {
-            generation,
-            kind: PlayerEventKind::EndOfTrack,
-        }));
+        let generation = f.player().generation();
+        f.send(Message::PlayRow(1));
+        f.send(Message::Previous);
         assert_eq!(f.current(), "a");
+        let going_back = f.app.going_back;
+        assert!(going_back.is_some());
+        for kind in [
+            PlayerEventKind::Position(Duration::from_secs(15)),
+            PlayerEventKind::EndOfTrack,
+        ] {
+            f.send(Message::Player(PlayerEvent { generation, kind }));
+            assert_eq!(f.current(), "a");
+            assert_eq!(f.app.state.playback.position, Duration::ZERO);
+            assert_eq!(f.app.going_back, going_back);
+        }
+    }
+
+    #[test]
+    fn only_the_latest_cover_counts() {
+        let mut f = Fixture::new("ab");
+        let art = |shade: u8| {
+            let handle = widget::image::Handle::from_rgba(1, 1, vec![shade; 4]);
+            Some(Art::new(handle))
+        };
+        let shown = |f: &Fixture| f.app.state.playback.art.as_ref().map(|art| art.cover.id());
+        f.send(Message::PlayRow(0));
+        let early = f.app.art_request;
+        // The same track, but larger.
+        f.send(Message::Rescaled(2.0));
+        let (small, large) = (art(1), art(2));
+        let expected = large.as_ref().map(|art| art.cover.id());
+        f.send(Message::ArtLoaded(f.app.art_request, large));
+        f.send(Message::ArtLoaded(early, small));
+        assert_eq!(shown(&f), expected);
+        let late = f.app.art_request;
+        f.send(Message::ClearQueue);
+        f.send(Message::ArtLoaded(late, art(3)));
+        assert_eq!(shown(&f), None);
     }
 
     #[test]

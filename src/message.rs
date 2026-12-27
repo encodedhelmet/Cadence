@@ -106,15 +106,13 @@ pub enum Message {
     // Engine
     /// The music found by the scan with this number.
     LibraryLoaded(u64, Result<Vec<Arc<Track>>, String>),
-    /// The cover of the current track.
-    ArtLoaded(TrackId, Option<Art>),
+    /// The cover of the current track, for the request with this number.
+    ArtLoaded(u64, Option<Art>),
     /// Covers for the lists.
     CoversLoaded(Loaded),
     /// The lyrics of the current track, for the request with this number.
     LyricsLoaded(u64, Result<Option<Lyrics>, String>),
     Player(PlayerEvent),
-    /// Periodic position report.
-    Tick(Duration),
     ConfigChanged(Config),
     /// Write the settings, unless they changed again after this was scheduled.
     SaveSettings(u64),
