@@ -53,6 +53,7 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 - Libraries can have ten thousand tracks. Use `VirtualList` for long lists, not libcosmic's own.
 - iced's image widget with `ContentFit::Cover` draws beyond its bounds. Crop pictures when loading them, as `covers.rs` does.
 - `menu::items` needs `Copy` actions and ours carry paths, so `ui/menus.rs` builds `menu::Tree` directly.
+- The sidebar is libcosmic's navigation bar, filled by `App::rebuild_nav`. Entries carry a `Page`, or `NewPlaylistButton` for the button at the end. The bar keeps the focus on a clicked entry even after a rebuild removed it, and selects it again when Enter is released, so `on_nav_select` must ignore entries it does not know.
 - The window can be as narrow as 360 px. Check new views at that width as well as wide.
 - `build.rs` generates the desktop entry and metainfo in `target/xdgen` from `resources/`.
 
@@ -71,8 +72,9 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 ## Git and releases
 
 - Work on a branch and open a pull request against `main`.
-- Merge only when **every** check has finished and passed on the latest commit, package builds included. These take 20 to 30 minutes. A cancelled check has not passed. Never cancel a build. Builds do not cancel each other, so several can run at once.
+- Merge only when **every** check has finished and passed on the latest commit, package builds included. These take 20 to 30 minutes. The “Install on …” checks only appear once the Debian and Arch packages are built, so a list without them is not complete. A cancelled check has not passed. Never cancel a build. Builds do not cancel each other, so several can run at once.
 - Delete the branch after merging.
+- Keep unrelated changes on separate branches. A push to an open pull request starts all its checks again.
 - Dependabot opens pull requests weekly, with libcosmic apart from the other crates. Push fixes to its branch. Before merging, look for changes in behavior that still compile: for lofty, write tests that pass on the old version first; for libcosmic, look at the app.
 - Never commit binaries, packages or a development environment. Packages are built by GitHub Actions and published only on the Releases page.
 - There is one RPM, built on Fedora 44. Do not add others.
