@@ -47,10 +47,12 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 ## Things to know
 
 - A track is identified by its absolute path (`TrackId`). Playlists may name files that no longer exist, and may hold a track more than once, so refer to entries by position.
-- Results can arrive late. Player events carry a generation, and scans and lyrics a request number; stale ones must be ignored. Do the same for new background work.
+- Results can arrive late. Player events, positions included, carry a generation, and scans, lyrics and the current cover a request number; stale ones must be ignored. Do the same for new background work.
 - Most lyrics only tell when a line starts. `lyrics/lines.rs` estimates when it ends, so that a long pause after it is shown as a break.
 - lofty leaves fields that it has no `ItemKey` for, such as `SYNCEDLYRICS`, out of a `Tag`. `metadata.rs` gets them back by converting the tag to its own format. Ordinary lyrics of MP3 files are `UnsyncLyrics`, not `Lyrics`.
 - lofty rejects a whole file for one malformed ID3 frame. Lyrics and covers are then read again leniently, but `metadata::read` must not do that: it falls back to GStreamer, which can read some dates that lofty would leave out.
+- lofty can panic on a malformed file. In `metadata.rs`, call it through `guard`, or the scan loses tracks.
+- `app/` has modules named `covers`, `lyrics` and `playlists`, like those in `src/`. In `app/mod.rs`, use the full path for the latter, such as `crate::playlists::remove`.
 - Keep slow work, such as reading files, decoding pictures and using the network, out of `update` and the views.
 - Libraries can have ten thousand tracks. Use `VirtualList` for long lists, not libcosmic's own.
 - iced's image widget with `ContentFit::Cover` draws beyond its bounds. Crop pictures when loading them, as `covers.rs` does.
@@ -62,7 +64,8 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 ## Rules for the code
 
 - Never change the user's music files.
-- Playlist files and lyrics are untrusted: parsing must not panic or use much memory.
+- Playlist files and lyrics are untrusted: parsing must not panic, hang or use much memory. The XML parser takes quadratic time for many attributes or namespaces, so `import/parse.rs` checks their number first.
+- Write files with `files::replace`, which keeps their permissions and never leaves them half written.
 - Only LRCLIB may be contacted, only for lyrics, and only with the title, artist, album and duration of a track. The user can turn this off. Do not add other services without asking.
 - Text for the user goes in `i18n/en/cadence.ftl` and is used through `fl!()`.
 - Take colors, spacing and corner radii from the theme; do not hard-code them. Icons are named in `ui/icons.rs` and must exist in the COSMIC icon theme.
@@ -78,6 +81,7 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 - Delete the branch after merging.
 - Keep unrelated changes on separate branches. A push to an open pull request starts all its checks again.
 - Dependabot opens pull requests weekly, with libcosmic apart from the other crates. Push fixes to its branch. Before merging, look for changes in behavior that still compile: for lofty, write tests that pass on the old version first; for libcosmic, look at the app.
+- Pin third-party GitHub actions to a commit, with the version in a comment. Dependabot updates both.
 - Never commit binaries, packages or a development environment. Packages are built by GitHub Actions and published only on the Releases page.
 - There is one RPM, built on Fedora 44. Do not add others.
 - Release only when asked. "Release a version" in `README.md` has the steps; also add a changelog entry in `packaging/debian/changelog` and `packaging/rpm/cadence.spec`. Pushing a `v*` tag publishes the release, so the version change must be merged first.
@@ -88,3 +92,4 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 - The whole folder is scanned at each start.
 - Playlists are saved on the interface thread.
 - Search is sensitive to accents.
+- `cargo audit` reports RUSTSEC-2026-0724 in `zbus` 5, which only libcosmic can fix. Look again when updating libcosmic.
