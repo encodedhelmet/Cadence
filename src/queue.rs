@@ -79,6 +79,11 @@ impl Queue {
             .map(|entry| &entry.track)
     }
 
+    /// Key of the current entry, to `return_to` it later.
+    pub fn current_key(&self) -> Option<u64> {
+        self.position.map(|i| self.order[i].key)
+    }
+
     /// Tracks in play order.
     pub fn tracks(&self) -> impl Iterator<Item = &TrackId> {
         self.order.iter().map(|entry| &entry.track)
@@ -205,6 +210,15 @@ impl Queue {
             }
             _ => false,
         }
+    }
+
+    /// Undoes going back from the entry with this key. Returns false if it was removed since.
+    pub fn return_to(&mut self, key: u64) -> bool {
+        let index = self.index_of(key);
+        if index.is_some() {
+            self.position = index;
+        }
+        index.is_some()
     }
 
     /// Makes the entry at `index` in play order current. When shuffling, it is brought forward to
