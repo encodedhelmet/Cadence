@@ -21,13 +21,13 @@ const NARROW: f32 = 480.0;
 const VOLUME_WIDTH: f32 = 96.0;
 const TIME_WIDTH: f32 = 44.0;
 
-pub fn view(state: &State, up_next_open: bool) -> Element<'_, Message> {
+pub fn view(state: &State) -> Element<'_, Message> {
     let spacing = theme::spacing();
-    let bar = widget::responsive(move |size| {
+    let bar = widget::responsive(|size| {
         if size.width >= WIDE {
-            wide(state, up_next_open)
+            wide(state)
         } else {
-            compact(state, up_next_open, size.width < NARROW)
+            compact(state, size.width < NARROW)
         }
     })
     .height(Length::Shrink);
@@ -39,7 +39,7 @@ pub fn view(state: &State, up_next_open: bool) -> Element<'_, Message> {
 }
 
 /// Track on the left, transport in the middle, modes and volume on the right.
-fn wide(state: &State, up_next_open: bool) -> Element<'_, Message> {
+fn wide(state: &State) -> Element<'_, Message> {
     let spacing = theme::spacing();
     let transport = widget::column::with_capacity(2)
         .push(transport(state, false))
@@ -48,7 +48,7 @@ fn wide(state: &State, up_next_open: bool) -> Element<'_, Message> {
         .width(Length::FillPortion(1));
     let options = widget::row::with_capacity(5)
         .push(widget::space::horizontal())
-        .push(panels(state, up_next_open, false))
+        .push(panels(state, false))
         .push(modes(state, false))
         .push(volume_slider(state))
         .spacing(spacing.space_xxs)
@@ -64,18 +64,18 @@ fn wide(state: &State, up_next_open: bool) -> Element<'_, Message> {
 }
 
 /// Two rows: track and transport, then the slider and the modes.
-fn compact(state: &State, up_next_open: bool, narrow: bool) -> Element<'_, Message> {
+fn compact(state: &State, narrow: bool) -> Element<'_, Message> {
     let spacing = theme::spacing();
     let top = widget::row::with_capacity(3)
         .push(widget::container(track(state, 40.0)).width(Length::Fill))
         // The slider needs the room more than the title does.
-        .push_maybe(narrow.then(|| panels(state, up_next_open, narrow)))
+        .push_maybe(narrow.then(|| panels(state, narrow)))
         .push(transport(state, narrow))
         .spacing(spacing.space_xs)
         .align_y(Alignment::Center);
     let bottom = widget::row::with_capacity(3)
         .push(seek(state))
-        .push_maybe((!narrow).then(|| panels(state, up_next_open, narrow)))
+        .push_maybe((!narrow).then(|| panels(state, narrow)))
         .push(modes(state, narrow))
         .spacing(spacing.space_xs)
         .align_y(Alignment::Center);
@@ -90,7 +90,11 @@ fn compact(state: &State, up_next_open: bool, narrow: bool) -> Element<'_, Messa
 fn track(state: &State, cover: f32) -> Element<'_, Message> {
     let spacing = theme::spacing();
     let playback = &state.playback;
-    let art = artwork::cover(playback.art.as_ref(), icons::TRACK, cover);
+    let art = artwork::cover(
+        playback.art.as_ref().map(|art| &art.cover),
+        icons::TRACK,
+        cover,
+    );
     let Some(track) = &playback.current else {
         return widget::row::with_capacity(2)
             .push(art)
@@ -213,7 +217,7 @@ fn seek(state: &State) -> Element<'_, Message> {
 }
 
 /// Opens and closes the lyrics and the list of what is up next.
-fn panels(state: &State, up_next_open: bool, narrow: bool) -> Element<'_, Message> {
+fn panels(state: &State, narrow: bool) -> Element<'_, Message> {
     let (padding, spacing) = button_metrics(narrow);
     widget::row::with_capacity(2)
         .push(toggle(
@@ -226,9 +230,9 @@ fn panels(state: &State, up_next_open: bool, narrow: bool) -> Element<'_, Messag
         .push(toggle(
             widget::icon::from_name(icons::QUEUE).handle(),
             fl!("up-next"),
-            up_next_open,
+            state.up_next_open,
             padding,
-            Message::ToggleContext(ContextPage::UpNext),
+            Message::ToggleUpNext,
         ))
         .spacing(spacing)
         .into()

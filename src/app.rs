@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::config::Config;
-use crate::covers::{self, Job};
+use crate::covers::{self, Art, Job};
 use crate::export::{self, Exported};
 use crate::import::{self, parse::percent_decode};
 use crate::library::{self, Index, Query};
 use crate::message::Message;
 use crate::model::{
-    AlbumRow, ContextPage, DIALOG_INPUT, Dialog, LyricsStatus, Page, PlayStatus, RepeatMode, Row,
-    SEARCH_INPUT, ScanStatus, SortKey, State, Track, TrackId,
+    AlbumRow, DIALOG_INPUT, Dialog, LyricsStatus, Page, PlayStatus, RepeatMode, Row, SEARCH_INPUT,
+    ScanStatus, SortKey, State, Track, TrackId,
 };
 use crate::player::{Player, PlayerEvent, PlayerEventKind};
 use crate::playlists::{self, Store};
@@ -42,6 +42,9 @@ const STEP_DELAY: Duration = Duration::from_millis(200);
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 /// How long changes reported by the configuration may be echoes of our own.
 const ECHO_PERIOD: Duration = Duration::from_secs(1);
+/// The navigation bar with the space around it, and that around the content.
+const NAV_WIDTH: f32 = 288.0;
+const CONTENT_MARGIN: f32 = 14.0;
 /// What one instance asks of another over D-Bus. Its argument is a percent-encoded path.
 const OPEN_FOLDER: &str = "open-folder";
 
@@ -127,6 +130,8 @@ pub struct App {
     /// The same for the list of what is up next.
     up_next_in_view: Range<usize>,
     scale: f32,
+    /// Zero until it is known.
+    window_width: f32,
 
     /// Counts requests for lyrics.
     lyrics_request: u64,
@@ -209,7 +214,7 @@ impl Application for App {
     }
 
     fn footer(&self) -> Option<Element<'_, Message>> {
-        ui::footer(&self.state, self.shows_up_next())
+        ui::footer(&self.state)
     }
 
     fn dialog(&self) -> Option<Element<'_, Message>> {
@@ -223,13 +228,23 @@ impl Application for App {
     fn on_escape(&mut self) -> Task<Message> {
         if self.state.dialog.is_some() {
             self.state.dialog = None;
+        } else if self.state.up_next_open && self.up_next_covers() {
+            self.state.up_next_open = false;
         } else if self.state.lyrics.open {
             self.close_lyrics();
         } else if self.state.search_active {
             self.close_search();
             self.refresh();
+        } else {
+            self.state.up_next_open = false;
         }
         Task::none()
+    }
+
+    fn on_window_resize(&mut self, id: window::Id, width: f32, _height: f32) {
+        if self.core.main_window_is(id) {
+            self.window_width = width;
+        }
     }
 
     /// Ctrl+F
@@ -237,7 +252,7 @@ impl Application for App {
         if self.state.dialog.is_some() {
             return Task::none();
         }
-        self.close_lyrics();
+        self.uncover_page();
         self.state.search_active = true;
         focus(SEARCH_INPUT)
     }
@@ -372,6 +387,7 @@ impl App {
                 self.queue_changed();
                 return self.toast(fl!("toast-queued", title = title));
             }
+            Message::ToggleUpNext => self.state.up_next_open = !self.state.up_next_open,
             Message::SkipTo(index) => {
                 if self.queue.skip_to(index) {
                     self.failures = 0;
@@ -399,7 +415,7 @@ impl App {
                     _ => (self.config.sort, self.config.sort_descending),
                 };
                 self.state.page = page;
-                self.close_lyrics();
+                self.uncover_page();
                 self.close_search();
                 self.refresh();
                 self.activate_nav();
@@ -413,7 +429,7 @@ impl App {
                 }
             }
             Message::Search(text) => {
-                self.close_lyrics();
+                self.uncover_page();
                 self.state.search = text;
                 self.refresh();
             }
@@ -432,6 +448,7 @@ impl App {
             // Lyrics
             Message::ToggleLyrics if self.state.lyrics.open => self.close_lyrics(),
             Message::ToggleLyrics => {
+                self.uncover_page();
                 self.state.lyrics.open = true;
                 self.state.lyrics.following = true;
                 // They may be there by now.
@@ -606,6 +623,7 @@ impl App {
             in_view: 0..0,
             up_next_in_view: 0..0,
             scale: 1.0,
+            window_width: 0.0,
             lyrics_request: 0,
             lyrics_search: None,
             lyrics_cues: Arc::default(),
@@ -845,7 +863,7 @@ impl App {
         let scale = self.scale;
         cosmic::task::future(async move {
             let track = id.clone();
-            let load = move || covers::load(track, ui::LARGEST_COVER, scale);
+            let load = move || covers::load(track, ui::LARGEST_COVER, scale).map(Art::new);
             let art = tokio::task::spawn_blocking(load).await;
             Message::ArtLoaded(id, art.ok().flatten())
         })
@@ -1116,7 +1134,6 @@ impl App {
     }
 
     fn cover_jobs(&mut self) -> Vec<Job> {
-        let up_next = self.shows_up_next();
         let state = &mut self.state;
         // The lists may have become shorter since they were drawn.
         let within = |range: &Range<usize>, len: usize| {
@@ -1143,7 +1160,7 @@ impl App {
             }
             _ => of_rows(&state.rows[within(&self.in_view, state.rows.len())]),
         };
-        if up_next {
+        if state.up_next_open {
             let range = within(&self.up_next_in_view, state.up_next.len());
             wanted.extend(of_rows(&state.up_next[range]));
         }
@@ -1151,8 +1168,23 @@ impl App {
         state.covers.request(wanted)
     }
 
-    fn shows_up_next(&self) -> bool {
-        self.core.show_context() && self.state.context_page == ContextPage::UpNext
+    /// Closes whatever is shown in place of the page.
+    fn uncover_page(&mut self) {
+        self.close_lyrics();
+        if self.up_next_covers() {
+            self.state.up_next_open = false;
+        }
+    }
+
+    /// Whether the window is too narrow for what is up next to be beside the page.
+    fn up_next_covers(&self) -> bool {
+        // The navigation bar is beside the page, too, unless there is little room.
+        let nav = if self.core.nav_bar_active() && !self.core.is_condensed() {
+            NAV_WIDTH
+        } else {
+            0.0
+        };
+        self.window_width / self.core.scale_factor() - nav < ui::SPLIT_WIDTH + CONTENT_MARGIN
     }
 
     fn refresh_up_next(&mut self) {
@@ -1661,7 +1693,7 @@ mod tests {
             let renderer = Renderer::new(Font::default(), Pixels(14.0), Some("tiny-skia")).await;
             let mut renderer = renderer.unwrap();
             let size = Size::new(1000.0, 200.0);
-            let bar = ui::footer(&self.app.state, false).unwrap();
+            let bar = ui::footer(&self.app.state).unwrap();
             let mut bar = UserInterface::build(bar, size, Cache::new(), &mut renderer);
             let mut messages = Vec::new();
             // The button is in the middle, near the top.
@@ -2548,6 +2580,25 @@ mod tests {
         assert_eq!(f.current(), "g");
         f.send(Message::ClearQueue);
         assert_eq!(up_next(&f), "");
+    }
+
+    #[test]
+    fn up_next_stays_open_only_beside_the_page() {
+        for (width, stays) in [(1200.0, true), (400.0, false)] {
+            let mut f = Fixture::new("ab");
+            f.app.window_width = width;
+            f.send(Message::ToggleUpNext);
+            assert!(f.app.state.up_next_open);
+            f.send(Message::Open(Page::Albums));
+            assert_eq!(f.app.state.up_next_open, stays, "{width}");
+            f.app.state.up_next_open = true;
+            f.send(Message::ToggleLyrics);
+            assert!(f.app.state.lyrics.open);
+            assert_eq!(f.app.state.up_next_open, stays, "{width}");
+            _ = f.app.on_escape();
+            _ = f.app.on_escape();
+            assert!(!f.app.state.up_next_open && !f.app.state.lyrics.open);
+        }
     }
 
     #[test]

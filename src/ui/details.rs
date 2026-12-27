@@ -19,7 +19,12 @@ pub fn view<'a>(state: &'a State, id: Option<&TrackId>) -> Element<'a, Message> 
         return widget::text::body(fl!("track-missing")).into();
     };
     let playing = current.is_some_and(|current| current.id == track.id);
-    let cover = state.playback.art.as_ref().filter(|_| playing);
+    let cover = state
+        .playback
+        .art
+        .as_ref()
+        .map(|art| &art.cover)
+        .filter(|_| playing);
 
     let tags = section(
         fl!("tags"),

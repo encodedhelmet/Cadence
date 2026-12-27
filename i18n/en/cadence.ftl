@@ -78,6 +78,10 @@ repeat-one = Repeat: this track
 
 # Up next
 up-next = Up next
+up-next-close = Close
+now-playing = Now playing
+up-next-current = Current track
+up-next-after-repeat = After the repeating track
 reshuffle = Reshuffle
 up-next-empty = Nothing else is queued
 up-next-last = This is the last track in the queue.

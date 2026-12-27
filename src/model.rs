@@ -2,10 +2,9 @@
 
 //! Plain data shared by the engine and the interface.
 
-use crate::covers::Covers;
+use crate::covers::{Art, Covers};
 use crate::export;
 use crate::lyrics;
-use cosmic::widget::image;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -148,7 +147,6 @@ pub enum ContextPage {
     About,
     TrackDetails(TrackIdOrNone),
     Settings,
-    UpNext,
 }
 pub type TrackIdOrNone = Option<TrackId>;
 
@@ -210,7 +208,7 @@ pub struct Playback {
     pub muted: bool,
     pub shuffle: bool,
     pub repeat: RepeatMode,
-    pub art: Option<image::Handle>,
+    pub art: Option<Art>,
 }
 
 /// The lyrics of the current track.
@@ -251,6 +249,8 @@ pub struct State {
     pub artists: Vec<ArtistEntry>,
     /// What the queue plays after the current track, in that order, whatever the search is.
     pub up_next: Vec<Row>,
+    /// Whether that is shown, beside the page or in place of it.
+    pub up_next_open: bool,
     pub search: String,
     pub search_active: bool,
     pub sort: SortKey,

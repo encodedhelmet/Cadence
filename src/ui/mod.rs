@@ -24,18 +24,38 @@ mod virtual_list;
 
 use crate::message::Message;
 use crate::model::{ContextPage, Page, State};
-use cosmic::iced::Padding;
 use cosmic::iced::core::text::{Ellipsize, EllipsizeHeightLimit, Wrapping};
+use cosmic::iced::{Length, Padding, Size};
 use cosmic::widget::{self, ContextDrawer, Text};
 use cosmic::{Element, Renderer, Theme, theme};
 
 /// The size of the largest cover of the current track.
-pub const LARGEST_COVER: f32 = details::COVER_SIZE;
+pub const LARGEST_COVER: f32 = up_next::WIDTH;
+
+/// Below this width of the content area, the list of what is up next takes the place of the page.
+pub const SPLIT_WIDTH: f32 = 640.0;
 
 pub use lyric_timing::cues as lyrics_cues;
 
 /// The main content area.
 pub fn content(state: &State) -> Element<'_, Message> {
+    if !state.up_next_open {
+        return page(state);
+    }
+    widget::responsive(|size| {
+        if size.width < SPLIT_WIDTH {
+            return up_next::view(state, size);
+        }
+        widget::row::with_capacity(2)
+            .push(widget::container(page(state)).width(Length::Fill))
+            .push(up_next::view(state, Size::new(up_next::WIDTH, size.height)))
+            .spacing(theme::spacing().space_xxs)
+            .into()
+    })
+    .into()
+}
+
+fn page(state: &State) -> Element<'_, Message> {
     match state.page {
         _ if state.lyrics.open => lyrics::view(state),
         Page::Albums => browse::albums(state),
@@ -45,8 +65,8 @@ pub fn content(state: &State) -> Element<'_, Message> {
 }
 
 /// The now-playing bar at the bottom of the window.
-pub fn footer(state: &State, up_next_open: bool) -> Option<Element<'_, Message>> {
-    Some(now_playing::view(state, up_next_open))
+pub fn footer(state: &State) -> Option<Element<'_, Message>> {
+    Some(now_playing::view(state))
 }
 
 pub fn header_start(state: &State) -> Vec<Element<'_, Message>> {
@@ -82,9 +102,6 @@ pub fn context_drawer<'a>(
             widget::context_drawer(details::view(state, id.as_ref()), close)
                 .title(crate::fl!("track-details"))
         }
-        ContextPage::UpNext => widget::context_drawer(up_next::view(state), close)
-            .title(crate::fl!("up-next"))
-            .header(up_next::header(state)),
         ContextPage::Settings => {
             widget::context_drawer(settings::view(state), close).title(crate::fl!("settings"))
         }

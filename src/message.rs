@@ -3,13 +3,13 @@
 //! The contract between the interface, which emits these, and `app.rs`, which handles them.
 
 use crate::config::Config;
-use crate::covers::Loaded;
+use crate::covers::{Art, Loaded};
 use crate::export::{self, Exported};
 use crate::import;
 use crate::lyrics::Lyrics;
 use crate::model::{ContextPage, Page, PlaylistId, SortKey, Track, TrackId};
 use crate::player::PlayerEvent;
-use cosmic::widget::{ToastId, image};
+use cosmic::widget::ToastId;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -43,6 +43,7 @@ pub enum Message {
     CycleRepeat,
     PlayNext(TrackId),
     Enqueue(TrackId),
+    ToggleUpNext,
     /// Index into the queue. The entries before it are passed over.
     SkipTo(usize),
     /// Index into the queue.
@@ -106,7 +107,7 @@ pub enum Message {
     /// The music found by the scan with this number.
     LibraryLoaded(u64, Result<Vec<Arc<Track>>, String>),
     /// The cover of the current track.
-    ArtLoaded(TrackId, Option<image::Handle>),
+    ArtLoaded(TrackId, Option<Art>),
     /// Covers for the lists.
     CoversLoaded(Loaded),
     /// The lyrics of the current track, for the request with this number.
