@@ -71,11 +71,11 @@ fn apply_lofty(track: &mut Track, file: &TaggedFile) {
     track.genre = text(ItemKey::Genre);
     track.comment = text(ItemKey::Comment).or_else(|| {
         // ffmpeg's name for it in Vorbis comments.
-        tags.iter()
-            .flat_map(|tag| own_fields(tag))
-            .filter(|(name, _)| name == "DESCRIPTION")
-            .map(|(_, value)| value.trim_matches(is_padding).to_owned())
-            .find(|value| !value.is_empty())
+        tags.iter().find_map(|tag| {
+            let fields = own_fields(tag);
+            let descriptions = fields.iter().filter(|(name, _)| name == "DESCRIPTION");
+            join(descriptions.map(|(_, value)| value.as_str()))
+        })
     });
     track.year = number(year);
     // Not every format splits up a value such as "3/12".
@@ -103,15 +103,16 @@ fn apply_lofty(track: &mut Track, file: &TaggedFile) {
     track.codec = codec(&track.id, file).map(str::to_owned);
 }
 
-fn is_padding(c: char) -> bool {
-    c.is_whitespace() || c == '\0'
+/// All values of a tag field.
+fn joined(tag: &Tag, key: ItemKey) -> Option<String> {
+    join(tag.get_strings(key))
 }
 
-/// All values of a tag field, trimmed and without repeats.
-fn joined(tag: &Tag, key: ItemKey) -> Option<String> {
+/// Joins texts, trimmed and without empty ones or repeats.
+fn join<'a>(texts: impl Iterator<Item = &'a str>) -> Option<String> {
     let mut values: Vec<&str> = Vec::new();
-    for value in tag.get_strings(key) {
-        let value = value.trim_matches(is_padding);
+    for value in texts {
+        let value = value.trim_matches(|c: char| c.is_whitespace() || c == '\0');
         if !value.is_empty() && !values.contains(&value) {
             values.push(value);
         }
@@ -172,6 +173,7 @@ fn codec(path: &Path, file: &TaggedFile) -> Option<&'static str> {
         FileType::Aac => "AAC",
         FileType::Aiff => "AIFF",
         FileType::Ape => "Monkey’s Audio",
+        FileType::Dff | FileType::Dsf => "DSD",
         FileType::Flac => "FLAC",
         FileType::Mpeg => match extension.as_str() {
             "mp1" => "MP1",
@@ -451,9 +453,36 @@ mod tests {
         let path = dir.path().join("song.flac");
         fs::write(&path, flac(&[("DESCRIPTION", "Note")])).unwrap();
         assert_eq!(read(&path).comment.as_deref(), Some("Note"));
+        let comments = [" A ", "", "B", "A"].map(|value| ("DESCRIPTION", value));
+        fs::write(&path, flac(&comments)).unwrap();
+        assert_eq!(read(&path).comment.as_deref(), Some("A, B"));
         let comments = [("DESCRIPTION", "Note"), ("COMMENT", "Real")];
         fs::write(&path, flac(&comments)).unwrap();
         assert_eq!(read(&path).comment.as_deref(), Some("Real"));
+    }
+
+    #[test]
+    fn names_the_codec_of_dsd() {
+        let chunk = |id: &[u8], content: &[u8]| {
+            let size = (content.len() as u64).to_be_bytes();
+            [id, &size[..], content].concat()
+        };
+        let properties = [
+            b"SND ".to_vec(),
+            chunk(b"FS  ", &2_822_400u32.to_be_bytes()),
+            chunk(b"CHNL", b"\0\x02SLFTSRGT"),
+            chunk(b"CMPR", b"DSD \0\0"),
+        ];
+        let content = [
+            b"DSD ".to_vec(),
+            chunk(b"FVER", b"\x01\x05\0\0"),
+            chunk(b"PROP", &properties.concat()),
+            chunk(b"DSD ", &[0x69; 64]),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song.dff");
+        fs::write(&path, chunk(b"FRM8", &content.concat())).unwrap();
+        assert_eq!(read(&path).codec.as_deref(), Some("DSD"));
     }
 
     #[test]
