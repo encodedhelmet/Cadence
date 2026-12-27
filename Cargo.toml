@@ -18,7 +18,7 @@ i18n-embed-fl = "0.10"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 lofty = "0.22"
 open = "5"
-rand = "0.9"
+rand = "0.10"
 roxmltree = "0.21"
 rust-embed = "8"
 serde = { version = "1", features = ["derive"] }
