@@ -101,6 +101,9 @@ fn folder_to_open(request: &dbus_activation::Details) -> Option<PathBuf> {
     Some(dir)
 }
 
+/// Marks the entry of the navigation bar that creates a playlist.
+struct NewPlaylistButton;
+
 pub struct App {
     core: Core,
     about: About,
@@ -195,9 +198,14 @@ impl Application for App {
     }
 
     fn on_nav_select(&mut self, id: nav_bar::Id) -> Task<Message> {
-        match self.nav.data::<Page>(id).cloned() {
-            Some(page) => self.update(Message::Open(page)),
-            None => Task::none(),
+        if let Some(page) = self.nav.data::<Page>(id).cloned() {
+            self.update(Message::Open(page))
+        } else if self.nav.data::<NewPlaylistButton>(id).is_some() {
+            self.update(Message::NewPlaylistDialog(Vec::new()))
+        } else {
+            // The entry is gone. The bar keeps the focus on an entry that was clicked, so the
+            // Enter key that names a new playlist also selects the button from before.
+            Task::none()
         }
     }
 
@@ -1285,6 +1293,12 @@ impl App {
                 .data(Page::Playlist(playlist.id))
                 .divider_above(i == 0);
         }
+        self.nav
+            .insert()
+            .text(fl!("new-playlist"))
+            .icon(icon::from_name("list-add-symbolic"))
+            .data(NewPlaylistButton)
+            .divider_above(self.state.playlists.is_empty());
         self.activate_nav();
     }
 
@@ -2402,6 +2416,43 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_ends_with_a_button_for_new_playlists() {
+        let mut f = Fixture::new("a");
+        // The entries below the pages, and whether there is a line above them.
+        let below_pages = |f: &Fixture| -> Vec<(String, bool)> {
+            let nav = &f.app.nav;
+            nav.iter()
+                .skip(4)
+                .map(|id| {
+                    let line = nav.divider_above(id).unwrap_or(false);
+                    (nav.text(id).unwrap().to_owned(), line)
+                })
+                .collect()
+        };
+        let button = fl!("new-playlist");
+        assert_eq!(below_pages(&f), [(button.clone(), true)]);
+
+        for name in ["One", "Two"] {
+            let id = f.app.nav.iter().last().unwrap();
+            let active = f.app.nav.active();
+            let _ = f.app.on_nav_select(id);
+            assert_eq!(
+                f.app.state.dialog,
+                Some(Dialog::NewPlaylist(String::new(), Vec::new()))
+            );
+            assert_eq!(f.app.nav.active(), active, "the button is not a page");
+            f.send(Message::DialogText(name.into()));
+            f.send(Message::DialogConfirm);
+            let _ = f.app.on_nav_select(id);
+            assert_eq!(f.app.state.dialog, None, "the button from before is gone");
+        }
+        assert_eq!(
+            below_pages(&f),
+            [("One".into(), true), ("Two".into(), false), (button, false)]
+        );
+    }
+
+    #[test]
     fn playlists_that_are_not_open_are_edited() {
         let mut f = Fixture::new("a");
         for name in ["Open", "Other"] {
@@ -2414,6 +2465,7 @@ mod tests {
         let names = |f: &Fixture| -> Vec<String> {
             let entries = f.app.nav.iter().skip(4);
             entries
+                .filter(|entry| f.app.nav.data::<Page>(*entry).is_some())
                 .map(|entry| f.app.nav.text(entry).unwrap().to_owned())
                 .collect()
         };
