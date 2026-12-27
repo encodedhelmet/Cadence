@@ -14,5 +14,4 @@
 /packaging/arch/cadence/
 /packaging/arch/src/
 /packaging/arch/pkg/
-*.nar.zst
 /packaging/flatpak/cargo-sources.json
