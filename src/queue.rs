@@ -3,7 +3,6 @@
 //! The play queue: what plays next, in which order, and what played before.
 
 use crate::model::{RepeatMode, TrackId};
-use rand::SeedableRng;
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
 
@@ -43,7 +42,7 @@ pub struct Queue {
 
 impl Default for Queue {
     fn default() -> Self {
-        Self::with_rng(StdRng::from_os_rng())
+        Self::with_rng(rand::make_rng())
     }
 }
 
@@ -346,7 +345,7 @@ impl Queue {
                     .filter(|i| self.order[*i].track != *last)
                     .collect();
                 if !others.is_empty() {
-                    let other = others[rand::Rng::random_range(&mut self.rng, 0..others.len())];
+                    let other = others[rand::RngExt::random_range(&mut self.rng, 0..others.len())];
                     self.order.swap(0, other);
                 }
             }
@@ -377,6 +376,7 @@ impl Queue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rand::SeedableRng;
     use std::collections::HashSet;
     use std::path::Path;
 
