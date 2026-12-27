@@ -1491,6 +1491,14 @@ mod tests {
             }));
         }
 
+        fn fail_track(&mut self) {
+            let generation = self.app.player.as_ref().unwrap().generation();
+            self.send(Message::Player(PlayerEvent {
+                generation,
+                kind: PlayerEventKind::Error("gone".into()),
+            }));
+        }
+
         /// Clicks the play button, and returns whether it was enabled.
         async fn click_play(&mut self) -> bool {
             let renderer = Renderer::new(Font::default(), Pixels(14.0), Some("tiny-skia")).await;
@@ -1570,14 +1578,6 @@ mod tests {
                 let playing = f.status() == PlayStatus::Playing;
                 assert_eq!(playing, !plays.is_empty(), "{case}");
             }
-        }
-
-        fn fail_track(&mut self) {
-            let generation = self.app.player.as_ref().unwrap().generation();
-            self.send(Message::Player(PlayerEvent {
-                generation,
-                kind: PlayerEventKind::Error("gone".into()),
-            }));
         }
     }
 
