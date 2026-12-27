@@ -2,6 +2,7 @@
 
 //! The bar at the bottom of the window.
 
+use super::seek_steps::SeekSteps;
 use super::{artwork, ellipsized, format, icon_button, icons};
 use crate::fl;
 use crate::message::Message;
@@ -139,16 +140,7 @@ fn transport(state: &State, narrow: bool) -> Element<'_, Message> {
     let playback = &state.playback;
     let loaded = playback.current.is_some();
     let playing = playback.status == PlayStatus::Playing;
-    // With nothing loaded, play starts the visible list.
-    let play = if loaded {
-        Some(Message::PlayPause)
-    } else {
-        state
-            .rows
-            .iter()
-            .any(|row| row.available)
-            .then_some(Message::PlayAll)
-    };
+    let play = state.can_play().then_some(Message::PlayPause);
     let (icon, label) = if playing {
         (icons::PAUSE, fl!("pause"))
     } else {
@@ -190,15 +182,15 @@ fn seek(state: &State) -> Element<'_, Message> {
     let slider: Element<_> = match length {
         Some(length) => {
             let length = length.as_secs_f64();
-            widget::slider(
+            let slider = widget::slider(
                 0.0..=length,
                 playback.position.as_secs_f64().min(length),
                 Message::SeekPreview,
             )
             .step(0.1)
             .on_release(Message::SeekCommit)
-            .name(fl!("seek"))
-            .into()
+            .name(fl!("seek"));
+            SeekSteps::new(slider, Message::SeekStep).into()
         }
         // There is nowhere to seek to, so show the rail alone at the slider's height.
         None => widget::container(widget::determinate_linear(0.0).width(Length::Fill))

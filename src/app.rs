@@ -32,6 +32,9 @@ const APP_ICON: &[u8] = include_bytes!("../resources/icons/hicolor/scalable/apps
 const RESTART_AFTER: Duration = Duration::from_secs(3);
 /// Give up on a queue after this many tracks in a row could not be played.
 const MAX_FAILURES: usize = 100;
+/// Steps of the seek slider take effect once none has followed for this long. Seeking is too slow to
+/// do it for each while a key is held.
+const STEP_DELAY: Duration = Duration::from_millis(200);
 /// Settings are written once they have not changed for this long.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 /// How long changes reported by the configuration may be echoes of our own.
@@ -64,8 +67,10 @@ pub struct App {
     failures: usize,
     /// The queue entry the user is going back from, until a track before it really plays.
     going_back: Option<u64>,
-    /// Where the user is dragging the seek slider to.
+    /// Where the user is moving the seek slider to.
     seek_target: Option<Duration>,
+    /// Counts movements of the seek slider.
+    seek_revision: u64,
 
     /// What the current page's list shows of its rows or albums.
     in_view: Range<usize>,
@@ -251,14 +256,19 @@ impl App {
                 if let Ok(position) = Duration::try_from_secs_f64(seconds)
                     && self.state.playback.status != PlayStatus::Stopped
                 {
-                    self.seek_target = Some(position);
-                    self.state.playback.position = position;
+                    self.preview_seek(position);
                 }
             }
             Message::SeekCommit => {
                 if let Some(position) = self.seek_target.take() {
                     self.state.lyrics.following = true;
                     self.seek(position);
+                }
+            }
+            Message::SeekStep(seconds) => return self.step_seek(seconds),
+            Message::SeekStepped(revision) => {
+                if revision == self.seek_revision {
+                    return self.handle(Message::SeekCommit);
                 }
             }
             Message::SeekTo(position) => {
@@ -513,6 +523,7 @@ impl App {
             failures: 0,
             going_back: None,
             seek_target: None,
+            seek_revision: 0,
             in_view: 0..0,
             scale: 1.0,
             lyrics_request: 0,
@@ -640,6 +651,10 @@ impl App {
     }
 
     fn play_pause(&mut self) -> Task<Message> {
+        // The shortcut works exactly when the button does.
+        if !self.state.can_play() {
+            return Task::none();
+        }
         match self.state.playback.status {
             PlayStatus::Playing => {
                 if let Some(player) = &self.player {
@@ -773,6 +788,34 @@ impl App {
         self.state.playback.position = Duration::ZERO;
     }
 
+    /// Shows where the seek slider was moved to, without seeking yet.
+    fn preview_seek(&mut self, position: Duration) {
+        self.seek_target = Some(position);
+        self.seek_revision += 1;
+        self.state.playback.position = position;
+    }
+
+    /// Moves on from the shown position, which includes earlier steps, and seeks a little later.
+    fn step_seek(&mut self, seconds: f64) -> Task<Message> {
+        let playback = &self.state.playback;
+        let target = (playback.position.as_secs_f64() + seconds).max(0.0);
+        let Ok(mut position) = Duration::try_from_secs_f64(target) else {
+            return Task::none();
+        };
+        if playback.status == PlayStatus::Stopped {
+            return Task::none();
+        }
+        if let Some(duration) = playback.duration {
+            position = position.min(duration);
+        }
+        self.preview_seek(position);
+        let revision = self.seek_revision;
+        cosmic::task::future(async move {
+            tokio::time::sleep(STEP_DELAY).await;
+            Message::SeekStepped(revision)
+        })
+    }
+
     fn seek(&mut self, position: Duration) {
         self.seek_target = None;
         let Some(player) = &self.player else { return };
@@ -797,10 +840,16 @@ impl App {
         if event.generation != player.generation() {
             return Task::none();
         }
+        // Moving on would start to play. Stopped, playing again tries the same track.
+        let paused = self.state.playback.status == PlayStatus::Paused;
         match event.kind {
             PlayerEventKind::EndOfTrack => {
                 // Some broken files just end at once. They must not repeat forever.
                 if player.position().is_none_or(|position| position.is_zero()) {
+                    if paused {
+                        self.stop();
+                        return Task::none();
+                    }
                     return self.track_failed();
                 }
                 self.failures = 0;
@@ -817,6 +866,10 @@ impl App {
                     None => String::new(),
                 };
                 let toast = self.toast(fl!("toast-unplayable", title = title));
+                if paused {
+                    self.stop();
+                    return toast;
+                }
                 Task::batch([toast, self.track_failed()])
             }
             PlayerEventKind::DurationChanged => {
@@ -881,6 +934,7 @@ impl App {
 
     fn queue_changed(&mut self) {
         self.state.playback.queue_index = self.queue.position();
+        self.state.playback.queued = !self.queue.is_empty();
         if self.state.page == Page::Queue {
             self.refresh();
         }
@@ -1380,6 +1434,10 @@ impl App {
 mod tests {
     use super::*;
     use crate::player::tests::{next_event, silent_player, wav};
+    use cosmic::Renderer;
+    use cosmic::iced::advanced::{clipboard, renderer::Headless};
+    use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
+    use cosmic::iced::{Font, Pixels, Point, Size, mouse};
     use std::fs;
     use std::path::Path;
 
@@ -1458,6 +1516,95 @@ mod tests {
                 kind: PlayerEventKind::EndOfTrack,
             }));
         }
+
+        fn fail_track(&mut self) {
+            let generation = self.app.player.as_ref().unwrap().generation();
+            self.send(Message::Player(PlayerEvent {
+                generation,
+                kind: PlayerEventKind::Error("gone".into()),
+            }));
+        }
+
+        /// Clicks the play button, and returns whether it was enabled.
+        async fn click_play(&mut self) -> bool {
+            let renderer = Renderer::new(Font::default(), Pixels(14.0), Some("tiny-skia")).await;
+            let mut renderer = renderer.unwrap();
+            let size = Size::new(1000.0, 200.0);
+            let bar = ui::footer(&self.app.state).unwrap();
+            let mut bar = UserInterface::build(bar, size, Cache::new(), &mut renderer);
+            let mut messages = Vec::new();
+            // The button is in the middle, near the top.
+            let position = Point::new(size.width / 2.0, 24.0);
+            for event in [
+                mouse::Event::CursorMoved { position },
+                mouse::Event::ButtonPressed(mouse::Button::Left),
+                mouse::Event::ButtonReleased(mouse::Button::Left),
+            ] {
+                _ = bar.update(
+                    &[Event::Mouse(event)],
+                    mouse::Cursor::Available(position),
+                    &mut renderer,
+                    &mut clipboard::Null,
+                    &mut messages,
+                );
+            }
+            drop(bar);
+            let enabled = !messages.is_empty();
+            for message in messages {
+                self.send(message);
+            }
+            enabled
+        }
+    }
+
+    #[tokio::test]
+    async fn play_button_does_the_same_as_the_shortcut() {
+        // The library, the page, the search, what waits in the queue, and what should play.
+        for (names, page, search, queued, plays) in [
+            ("ab", Page::Songs, "", "", "a"),
+            ("ab", Page::Songs, "b", "", "b"),
+            ("ab", Page::Songs, "x", "", ""),
+            ("ab", Page::Albums, "", "", "a"),
+            ("ab", Page::Albums, "x", "", "a"),
+            ("ab", Page::Artists, "", "", "a"),
+            ("ab", Page::Artists, "x", "", "a"),
+            ("ab", Page::Queue, "", "", ""),
+            ("ab", Page::Playlist(1), "", "", ""),
+            // The queue goes first, even if the page does not show it.
+            ("ab", Page::Queue, "", "b", "b"),
+            ("ab", Page::Queue, "x", "b", "b"),
+            ("ab", Page::Songs, "", "b", "b"),
+            ("ab", Page::Songs, "x", "b", "b"),
+            ("ab", Page::Albums, "", "b", "b"),
+            ("", Page::Songs, "", "", ""),
+            ("", Page::Albums, "", "", ""),
+            ("", Page::Artists, "", "", ""),
+            ("", Page::Queue, "", "", ""),
+        ] {
+            let case = format!("{names:?}, {page:?}, {search:?}, {queued:?}");
+            for button in [true, false] {
+                let mut f = Fixture::new(names);
+                // A playlist of nothing but a missing file.
+                f.app.state.playlists = vec![crate::model::Playlist {
+                    id: 1,
+                    name: String::new(),
+                    tracks: vec!["/gone.wav".into()],
+                }];
+                f.send(Message::Open(page.clone()));
+                f.send(Message::Search(search.into()));
+                if !queued.is_empty() {
+                    f.send(Message::Enqueue(f.id(queued)));
+                }
+                if button {
+                    assert_eq!(f.click_play().await, !plays.is_empty(), "{case}");
+                } else {
+                    f.send(Message::PlayPause);
+                }
+                assert_eq!(f.current(), plays, "{case}");
+                let playing = f.status() == PlayStatus::Playing;
+                assert_eq!(playing, !plays.is_empty(), "{case}");
+            }
+        }
     }
 
     #[test]
@@ -1515,11 +1662,102 @@ mod tests {
     }
 
     #[test]
+    fn steps_of_the_slider_seek() {
+        let mut f = Fixture::new("ab");
+        f.send(Message::PlayRow(0));
+        let player = f.app.player.as_ref().unwrap();
+        crate::player::tests::wait_for_position(player, Duration::from_millis(1));
+        let shown = |f: &Fixture| f.app.state.playback.position;
+        // Each step builds on the one before, and only the last one seeks.
+        f.send(Message::SeekStep(5.0));
+        let first = f.app.seek_revision;
+        f.send(Message::SeekStep(5.0));
+        f.send(Message::SeekStepped(first));
+        assert_eq!(f.app.seek_target, Some(Duration::from_secs(10)));
+        f.send(Message::SeekStepped(f.app.seek_revision));
+        assert_eq!(f.app.seek_target, None);
+        let player = f.app.player.as_ref().unwrap();
+        crate::player::tests::wait_for_position(player, Duration::from_secs(10));
+        // The position goes on.
+        f.send(Message::Tick(Duration::from_secs(11)));
+        assert_eq!(shown(&f), Duration::from_secs(11));
+
+        // Dragging right after a step seeks on release only.
+        f.send(Message::SeekStep(-20.0));
+        assert_eq!(shown(&f), Duration::ZERO);
+        let step = f.app.seek_revision;
+        f.send(Message::SeekPreview(5.0));
+        f.send(Message::SeekStepped(step));
+        assert_eq!(f.app.seek_target, Some(Duration::from_secs(5)));
+        f.send(Message::SeekCommit);
+        assert_eq!(f.app.seek_target, None);
+
+        // A step does not carry over to the next track.
+        f.send(Message::SeekStep(60.0));
+        assert_eq!(shown(&f), Duration::from_secs(20));
+        f.send(Message::Next);
+        f.send(Message::SeekStepped(f.app.seek_revision));
+        assert_eq!((f.current(), shown(&f)), ("b".into(), Duration::ZERO));
+    }
+
+    #[test]
     fn skips_unplayable_tracks() {
         let mut f = Fixture::new("aBCd");
         f.send(Message::PlayRow(1));
         f.settle();
         assert_eq!((f.current(), f.status()), ("d".into(), PlayStatus::Playing));
+    }
+
+    #[test]
+    fn failing_while_paused_stays_on_the_track() {
+        let mut f = Fixture::new("ab");
+        f.send(Message::PlayRow(0));
+        f.send(Message::PlayPause);
+        f.send(Message::SeekPreview(10.0));
+        f.fail_track();
+        assert_eq!((f.current(), f.status()), ("a".into(), PlayStatus::Stopped));
+        assert_eq!(f.app.state.playback.position, Duration::ZERO);
+        assert_eq!(f.app.state.playback.queue_index, Some(0));
+        f.settle();
+        assert_eq!((f.current(), f.status()), ("a".into(), PlayStatus::Stopped));
+        // The file is fine by now.
+        f.send(Message::PlayPause);
+        f.settle();
+        assert_eq!((f.current(), f.status()), ("a".into(), PlayStatus::Playing));
+        // While playing, it is skipped.
+        f.fail_track();
+        assert_eq!((f.current(), f.status()), ("b".into(), PlayStatus::Playing));
+    }
+
+    #[test]
+    fn broken_tracks_are_skipped_once_unpaused() {
+        let mut f = Fixture::new("aBc");
+        f.send(Message::PlayRow(1));
+        f.send(Message::PlayPause);
+        f.settle();
+        assert_eq!((f.current(), f.status()), ("B".into(), PlayStatus::Stopped));
+        f.send(Message::PlayPause);
+        assert_eq!((f.current(), f.status()), ("B".into(), PlayStatus::Playing));
+        f.settle();
+        assert_eq!((f.current(), f.status()), ("c".into(), PlayStatus::Playing));
+
+        // Some just end instead.
+        f.send(Message::PlayRow(1));
+        f.send(Message::PlayPause);
+        let generation = f.app.player.as_ref().unwrap().generation();
+        f.send(Message::Player(PlayerEvent {
+            generation,
+            kind: PlayerEventKind::EndOfTrack,
+        }));
+        assert_eq!((f.current(), f.status()), ("B".into(), PlayStatus::Stopped));
+
+        let mut f = Fixture::new("A");
+        f.send(Message::PlayRow(0));
+        f.send(Message::PlayPause);
+        f.settle();
+        f.send(Message::PlayPause);
+        f.settle();
+        assert_eq!((f.current(), f.status()), ("A".into(), PlayStatus::Stopped));
     }
 
     #[test]

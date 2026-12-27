@@ -16,6 +16,7 @@ mod lyrics;
 mod menus;
 mod now_playing;
 mod placeholder;
+mod seek_steps;
 mod settings;
 mod tracks;
 mod virtual_list;
