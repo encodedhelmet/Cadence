@@ -336,6 +336,28 @@ fn entities_are_not_expanded() {
     }
 }
 
+/// The parser compares each attribute of an element with all others, and copies the namespaces of
+/// an element to those inside it.
+#[test]
+fn xml_that_is_slow_to_parse_is_refused() {
+    let track = "<track><location>a.mp3</location></track>";
+    let attributes: String = (0..2_000).map(|i| format!(" a{i}=''")).collect();
+    let prefixes: String = (0..200).map(|i| format!(" xmlns:a{i}='u'")).collect();
+    let nested: String = (0..200).map(|i| format!("<a xmlns:a{i}='u'>")).collect();
+    for text in [
+        format!("<playlist{attributes}>{track}</playlist>"),
+        format!("<playlist{prefixes}>{track}</playlist>"),
+        format!("<playlist>{track}{nested}{}</playlist>", "</a>".repeat(200)),
+    ] {
+        assert_eq!(parse(Path::new("a.xspf"), text.as_bytes()), None);
+    }
+    // The same prefix for each track is common.
+    let text = "<track xmlns:vlc='u' vlc:id='1'><location>a.mp3</location></track>".repeat(5_000);
+    let text = format!("<playlist>{text}</playlist>");
+    let parsed = parse(Path::new("a.xspf"), text.as_bytes()).unwrap();
+    assert_eq!(parsed.entries.len(), 5_000);
+}
+
 #[test]
 fn sizes_are_limited() {
     let many = "a\n".repeat(60_000);
