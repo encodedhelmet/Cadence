@@ -76,6 +76,18 @@ repeat-off = Repeat: off
 repeat-all = Repeat: all tracks
 repeat-one = Repeat: this track
 
+# Up next
+up-next = Up next
+up-next-close = Close
+now-playing = Now playing
+up-next-current = Current track
+up-next-after-repeat = After the repeating track
+reshuffle = Reshuffle
+up-next-empty = Nothing else is queued
+up-next-last = This is the last track in the queue.
+up-next-repeat-all = The queue starts over after this track.
+up-next-repeat-one = The current track repeats until you skip it.
+
 # Lyrics
 lyrics = Lyrics
 lyrics-close = Close lyrics

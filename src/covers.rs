@@ -274,6 +274,67 @@ pub fn load(id: TrackId, size: f32, scale: f32) -> Option<Handle> {
     job.run().pictures.pop().map(|(_, handle)| handle)
 }
 
+/// The cover of the current track, in the forms that the interface shows.
+#[derive(Debug, Clone)]
+pub struct Art {
+    pub cover: Handle,
+    /// The middle of the cover, `BANNER_RATIO` times as wide as high, fading out downwards.
+    pub banner: Handle,
+}
+
+pub const BANNER_RATIO: f32 = 1.5;
+
+impl Art {
+    pub fn new(cover: Handle) -> Self {
+        let banner = banner(&cover).unwrap_or_else(|| cover.clone());
+        Self { cover, banner }
+    }
+}
+
+/// Cropped here, as the image widget may draw what it crops beyond its bounds.
+fn banner(cover: &Handle) -> Option<Handle> {
+    let Handle::Rgba {
+        width,
+        height,
+        pixels,
+        ..
+    } = cover
+    else {
+        return None;
+    };
+    let picture = image::RgbaImage::from_raw(*width, *height, pixels.to_vec())?;
+    let (width, height) = (*width as f32, *height as f32);
+    let w = width.min(height * BANNER_RATIO).round().max(1.0);
+    let h = height.min(width / BANNER_RATIO).round().max(1.0);
+    let (x, y) = ((width - w) / 2.0, (height - h) / 2.0);
+    let view = image::imageops::crop_imm(&picture, x as u32, y as u32, w as u32, h as u32);
+    let mut banner = view.to_image();
+    for (_, y, pixel) in banner.enumerate_pixels_mut() {
+        let visible = banner_opacity((y as f32 + 0.5) / h);
+        pixel.0[3] = (f32::from(pixel.0[3]) * visible).round() as u8;
+    }
+    let (w, h) = banner.dimensions();
+    Some(Handle::from_rgba(w, h, banner.into_raw()))
+}
+
+/// How visible the banner is this far down, from 0.0 to 1.0. Text goes on its lower part.
+fn banner_opacity(y: f32) -> f32 {
+    const STOPS: [(f32, f32); 5] = [
+        (0.0, 1.0),
+        (0.25, 1.0),
+        (0.6, 0.18),
+        (0.95, 0.0),
+        (1.0, 0.0),
+    ];
+    STOPS
+        .windows(2)
+        .find(|stops| y <= stops[1].0)
+        .map_or(0.0, |stops| {
+            let [(from, a), (to, b)] = [stops[0], stops[1]];
+            a + (b - a) * (y - from) / (to - from)
+        })
+}
+
 /// The pictures that a job came across.
 #[derive(Default)]
 struct Found {
@@ -448,6 +509,36 @@ mod tests {
             Handle::Rgba { pixels, .. } => Some(pixels[0]),
             _ => None,
         }
+    }
+
+    #[test]
+    fn banners_are_the_middle_of_the_cover() {
+        // Each pixel tells where it was.
+        let cover = |width: u32, height: u32| {
+            let picture = RgbaImage::from_fn(width, height, |x, y| {
+                image::Rgba([x as u8, y as u8, 0, 255])
+            });
+            Handle::from_rgba(width, height, picture.into_raw())
+        };
+        for (size, expected, first) in [
+            ((90, 90), (90, 60), [0, 15, 0, 255]),
+            ((180, 60), (90, 60), [45, 0, 0, 255]),
+            ((60, 180), (60, 40), [0, 70, 0, 255]),
+        ] {
+            let Some(Handle::Rgba {
+                width,
+                height,
+                pixels,
+                ..
+            }) = banner(&cover(size.0, size.1))
+            else {
+                panic!("no banner");
+            };
+            assert_eq!((width, height), expected);
+            assert_eq!(pixels[..4], first);
+            assert_eq!(pixels[pixels.len() - 1], 0, "not faded out");
+        }
+        assert!(banner(&cover(1, 1)).is_some());
     }
 
     #[test]

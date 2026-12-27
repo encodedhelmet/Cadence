@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 /// From this width the bar is a single row with a volume slider.
-const WIDE: f32 = 800.0;
+const WIDE: f32 = 860.0;
 /// Below this width the buttons stay small at any interface density, or the slider would vanish.
 const NARROW: f32 = 480.0;
 const VOLUME_WIDTH: f32 = 96.0;
@@ -45,16 +45,17 @@ fn wide(state: &State) -> Element<'_, Message> {
         .push(transport(state, false))
         .push(seek(state))
         .align_x(Alignment::Center)
-        .width(Length::FillPortion(4));
-    let options = widget::row::with_capacity(4)
+        .width(Length::FillPortion(1));
+    let options = widget::row::with_capacity(5)
         .push(widget::space::horizontal())
+        .push(panels(state, false))
         .push(modes(state, false))
         .push(volume_slider(state))
         .spacing(spacing.space_xxs)
         .align_y(Alignment::Center)
-        .width(Length::FillPortion(3));
+        .width(Length::FillPortion(1));
     widget::row::with_capacity(3)
-        .push(widget::container(track(state, 56.0)).width(Length::FillPortion(3)))
+        .push(widget::container(track(state, 56.0)).width(Length::FillPortion(1)))
         .push(transport)
         .push(options)
         .spacing(spacing.space_s)
@@ -68,12 +69,13 @@ fn compact(state: &State, narrow: bool) -> Element<'_, Message> {
     let top = widget::row::with_capacity(3)
         .push(widget::container(track(state, 40.0)).width(Length::Fill))
         // The slider needs the room more than the title does.
-        .push_maybe(narrow.then(|| lyrics(state, narrow)))
+        .push_maybe(narrow.then(|| panels(state, narrow)))
         .push(transport(state, narrow))
         .spacing(spacing.space_xs)
         .align_y(Alignment::Center);
-    let bottom = widget::row::with_capacity(2)
+    let bottom = widget::row::with_capacity(3)
         .push(seek(state))
+        .push_maybe((!narrow).then(|| panels(state, narrow)))
         .push(modes(state, narrow))
         .spacing(spacing.space_xs)
         .align_y(Alignment::Center);
@@ -88,7 +90,11 @@ fn compact(state: &State, narrow: bool) -> Element<'_, Message> {
 fn track(state: &State, cover: f32) -> Element<'_, Message> {
     let spacing = theme::spacing();
     let playback = &state.playback;
-    let art = artwork::cover(playback.art.as_ref(), icons::TRACK, cover);
+    let art = artwork::cover(
+        playback.art.as_ref().map(|art| &art.cover),
+        icons::TRACK,
+        cover,
+    );
     let Some(track) = &playback.current else {
         return widget::row::with_capacity(2)
             .push(art)
@@ -210,18 +216,29 @@ fn seek(state: &State) -> Element<'_, Message> {
         .into()
 }
 
-/// Opens and closes the lyrics.
-fn lyrics(state: &State, narrow: bool) -> Element<'_, Message> {
-    toggle(
-        icons::lyrics(),
-        fl!("lyrics"),
-        state.lyrics.open,
-        button_metrics(narrow).0,
-        Message::ToggleLyrics,
-    )
+/// Opens and closes the lyrics and the list of what is up next.
+fn panels(state: &State, narrow: bool) -> Element<'_, Message> {
+    let (padding, spacing) = button_metrics(narrow);
+    widget::row::with_capacity(2)
+        .push(toggle(
+            icons::lyrics(),
+            fl!("lyrics"),
+            state.lyrics.open,
+            padding,
+            Message::ToggleLyrics,
+        ))
+        .push(toggle(
+            widget::icon::from_name(icons::QUEUE).handle(),
+            fl!("up-next"),
+            state.up_next_open,
+            padding,
+            Message::ToggleUpNext,
+        ))
+        .spacing(spacing)
+        .into()
 }
 
-/// Shuffle, repeat and mute, and lyrics if there is room.
+/// Shuffle, repeat and mute.
 fn modes(state: &State, narrow: bool) -> Element<'_, Message> {
     let (padding, spacing) = button_metrics(narrow);
     let playback = &state.playback;
@@ -240,8 +257,7 @@ fn modes(state: &State, narrow: bool) -> Element<'_, Message> {
     } else {
         fl!("mute")
     };
-    widget::row::with_capacity(4)
-        .push_maybe((!narrow).then(|| lyrics(state, narrow)))
+    widget::row::with_capacity(3)
         .push(toggle(
             widget::icon::from_name(icons::SHUFFLE).handle(),
             shuffle,

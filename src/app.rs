@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::config::Config;
-use crate::covers::{self, Job};
+use crate::covers::{self, Art, Job};
 use crate::export::{self, Exported};
 use crate::import::{self, parse::percent_decode};
 use crate::library::{self, Index, Query};
@@ -42,6 +42,9 @@ const STEP_DELAY: Duration = Duration::from_millis(200);
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 /// How long changes reported by the configuration may be echoes of our own.
 const ECHO_PERIOD: Duration = Duration::from_secs(1);
+/// The navigation bar with the space around it, and that around the content.
+const NAV_WIDTH: f32 = 288.0;
+const CONTENT_MARGIN: f32 = 14.0;
 /// What one instance asks of another over D-Bus. Its argument is a percent-encoded path.
 const OPEN_FOLDER: &str = "open-folder";
 
@@ -124,7 +127,11 @@ pub struct App {
 
     /// What the current page's list shows of its rows or albums.
     in_view: Range<usize>,
+    /// The same for the list of what is up next.
+    up_next_in_view: Range<usize>,
     scale: f32,
+    /// Zero until it is known.
+    window_width: f32,
 
     /// Counts requests for lyrics.
     lyrics_request: u64,
@@ -221,13 +228,23 @@ impl Application for App {
     fn on_escape(&mut self) -> Task<Message> {
         if self.state.dialog.is_some() {
             self.state.dialog = None;
+        } else if self.state.up_next_open && self.up_next_covers() {
+            self.state.up_next_open = false;
         } else if self.state.lyrics.open {
             self.close_lyrics();
         } else if self.state.search_active {
             self.close_search();
             self.refresh();
+        } else {
+            self.state.up_next_open = false;
         }
         Task::none()
+    }
+
+    fn on_window_resize(&mut self, id: window::Id, width: f32, _height: f32) {
+        if self.core.main_window_is(id) {
+            self.window_width = width;
+        }
     }
 
     /// Ctrl+F
@@ -235,7 +252,7 @@ impl Application for App {
         if self.state.dialog.is_some() {
             return Task::none();
         }
-        self.close_lyrics();
+        self.uncover_page();
         self.state.search_active = true;
         focus(SEARCH_INPUT)
     }
@@ -370,6 +387,19 @@ impl App {
                 self.queue_changed();
                 return self.toast(fl!("toast-queued", title = title));
             }
+            Message::ToggleUpNext => self.state.up_next_open = !self.state.up_next_open,
+            Message::SkipTo(index) => {
+                if self.queue.skip_to(index) {
+                    self.failures = 0;
+                    return self.play_current();
+                }
+            }
+            Message::Reshuffle => {
+                self.queue.reshuffle();
+                self.state.playback.shuffle = true;
+                self.queue_changed();
+                return self.settings_changed();
+            }
             Message::RemoveFromQueue(index) => return self.remove_from_queue(index),
             Message::ClearQueue => {
                 self.queue.clear();
@@ -385,7 +415,7 @@ impl App {
                     _ => (self.config.sort, self.config.sort_descending),
                 };
                 self.state.page = page;
-                self.close_lyrics();
+                self.uncover_page();
                 self.close_search();
                 self.refresh();
                 self.activate_nav();
@@ -399,7 +429,7 @@ impl App {
                 }
             }
             Message::Search(text) => {
-                self.close_lyrics();
+                self.uncover_page();
                 self.state.search = text;
                 self.refresh();
             }
@@ -413,10 +443,12 @@ impl App {
             Message::OpenFolder(dir) => return self.open_folder(dir),
 
             Message::Scrolled(rows) => self.in_view = rows,
+            Message::UpNextScrolled(rows) => self.up_next_in_view = rows,
 
             // Lyrics
             Message::ToggleLyrics if self.state.lyrics.open => self.close_lyrics(),
             Message::ToggleLyrics => {
+                self.uncover_page();
                 self.state.lyrics.open = true;
                 self.state.lyrics.following = true;
                 // They may be there by now.
@@ -589,7 +621,9 @@ impl App {
             seek_target: None,
             seek_revision: 0,
             in_view: 0..0,
+            up_next_in_view: 0..0,
             scale: 1.0,
+            window_width: 0.0,
             lyrics_request: 0,
             lyrics_search: None,
             lyrics_cues: Arc::default(),
@@ -829,7 +863,7 @@ impl App {
         let scale = self.scale;
         cosmic::task::future(async move {
             let track = id.clone();
-            let load = move || covers::load(track, ui::LARGEST_COVER, scale);
+            let load = move || covers::load(track, ui::LARGEST_COVER, scale).map(Art::new);
             let art = tokio::task::spawn_blocking(load).await;
             Message::ArtLoaded(id, art.ok().flatten())
         })
@@ -999,6 +1033,7 @@ impl App {
     fn queue_changed(&mut self) {
         self.state.playback.queue_index = self.queue.position();
         self.state.playback.queued = !self.queue.is_empty();
+        self.refresh_up_next();
         if self.state.page == Page::Queue {
             self.refresh();
         }
@@ -1074,6 +1109,7 @@ impl App {
             }
         }
         self.refresh();
+        self.refresh_up_next();
         self.state.covers.refresh();
         let art = Task::batch([failure, self.load_art()]);
         // The tags of the current track may have been edited.
@@ -1099,30 +1135,61 @@ impl App {
 
     fn cover_jobs(&mut self) -> Vec<Job> {
         let state = &mut self.state;
-        // The list may have become shorter since it was drawn.
-        let in_view = |len: usize| {
-            let end = self.in_view.end.min(len);
-            self.in_view.start.min(end)..end
+        // The lists may have become shorter since they were drawn.
+        let within = |range: &Range<usize>, len: usize| {
+            let end = range.end.min(len);
+            range.start.min(end)..end
         };
-        match state.page {
+        let of_rows = |rows: &'_ [Row]| -> Vec<(TrackId, Option<String>)> {
+            let wanted = rows.iter().filter(|row| row.available);
+            wanted
+                .map(|row| (row.track.id.clone(), row.track.album.clone()))
+                .collect()
+        };
+        let mut wanted = match state.page {
             Page::Artists => Vec::new(),
             Page::Albums => {
                 let rows = state.album_rows();
-                let entries = in_view(rows.len()).filter_map(|row| match rows.get(row) {
-                    AlbumRow::Entry(index) => Some(&state.albums[index]),
-                    _ => None,
-                });
-                let wanted = entries.map(|a| (&a.first, Some(a.album.as_str())));
-                state.covers.request(wanted)
+                within(&self.in_view, rows.len())
+                    .filter_map(|row| match rows.get(row) {
+                        AlbumRow::Entry(index) => Some(&state.albums[index]),
+                        _ => None,
+                    })
+                    .map(|album| (album.first.clone(), Some(album.album.clone())))
+                    .collect()
             }
-            _ => {
-                let rows = &state.rows[in_view(state.rows.len())];
-                let wanted = rows.iter().filter(|row| row.available);
-                state
-                    .covers
-                    .request(wanted.map(|row| (&row.track.id, row.track.album.as_deref())))
-            }
+            _ => of_rows(&state.rows[within(&self.in_view, state.rows.len())]),
+        };
+        if state.up_next_open {
+            let range = within(&self.up_next_in_view, state.up_next.len());
+            wanted.extend(of_rows(&state.up_next[range]));
         }
+        let wanted = wanted.iter().map(|(id, album)| (id, album.as_deref()));
+        state.covers.request(wanted)
+    }
+
+    /// Closes whatever is shown in place of the page.
+    fn uncover_page(&mut self) {
+        self.close_lyrics();
+        if self.up_next_covers() {
+            self.state.up_next_open = false;
+        }
+    }
+
+    /// Whether the window is too narrow for what is up next to be beside the page.
+    fn up_next_covers(&self) -> bool {
+        // The navigation bar is beside the page, too, unless there is little room.
+        let nav = if self.core.nav_bar_active() && !self.core.is_condensed() {
+            NAV_WIDTH
+        } else {
+            0.0
+        };
+        self.window_width / self.core.scale_factor() - nav < ui::SPLIT_WIDTH + CONTENT_MARGIN
+    }
+
+    fn refresh_up_next(&mut self) {
+        let mut rows = self.rows(self.queue.tracks().cloned(), &Query::default());
+        self.state.up_next = rows.split_off(self.queue.upcoming().min(rows.len()));
     }
 
     /// Recomputes what the current page lists.
@@ -2471,6 +2538,67 @@ mod tests {
         assert!(again.state.playback.shuffle && again.state.sort_descending);
         assert_eq!(again.state.playback.repeat, RepeatMode::All);
         assert!(!again.state.lyrics.online);
+    }
+
+    #[test]
+    fn up_next_follows_the_queue() {
+        let up_next = |f: &Fixture| -> String {
+            let rows = f.app.state.up_next.iter();
+            rows.map(|row| row.track.display_title()).collect()
+        };
+        let position = |f: &Fixture, title: &str| {
+            let mut rows = f.app.state.up_next.iter();
+            let row = rows.find(|row| row.track.display_title() == title);
+            row.unwrap().position
+        };
+        let mut f = Fixture::new("abcdefg");
+        assert_eq!(up_next(&f), "");
+        f.send(Message::PlayRow(1));
+        assert_eq!(up_next(&f), "cdefg");
+        // Neither the page nor a search has a say in it.
+        f.send(Message::Open(Page::Queue));
+        f.send(Message::Search("a".into()));
+        assert_eq!(up_next(&f), "cdefg");
+
+        f.send(Message::RemoveFromQueue(position(&f, "d")));
+        assert_eq!((up_next(&f).as_str(), f.current().as_str()), ("cefg", "b"));
+        f.send(Message::SkipTo(position(&f, "e")));
+        assert_eq!((up_next(&f).as_str(), f.current().as_str()), ("fg", "e"));
+        assert_eq!(f.status(), PlayStatus::Playing);
+
+        // It goes on playing, and the button for shuffling shows what happened.
+        f.send(Message::Reshuffle);
+        assert_eq!((up_next(&f).as_str(), f.current().as_str()), ("gf", "e"));
+        assert!(f.app.state.playback.shuffle && f.app.config.shuffle);
+        f.send(Message::ToggleShuffle);
+        assert_eq!((up_next(&f).as_str(), f.current().as_str()), ("fg", "e"));
+
+        f.send(Message::Next);
+        f.send(Message::Next);
+        assert_eq!((up_next(&f).as_str(), f.current().as_str()), ("", "g"));
+        f.send(Message::SkipTo(99));
+        assert_eq!(f.current(), "g");
+        f.send(Message::ClearQueue);
+        assert_eq!(up_next(&f), "");
+    }
+
+    #[test]
+    fn up_next_stays_open_only_beside_the_page() {
+        for (width, stays) in [(1200.0, true), (400.0, false)] {
+            let mut f = Fixture::new("ab");
+            f.app.window_width = width;
+            f.send(Message::ToggleUpNext);
+            assert!(f.app.state.up_next_open);
+            f.send(Message::Open(Page::Albums));
+            assert_eq!(f.app.state.up_next_open, stays, "{width}");
+            f.app.state.up_next_open = true;
+            f.send(Message::ToggleLyrics);
+            assert!(f.app.state.lyrics.open);
+            assert_eq!(f.app.state.up_next_open, stays, "{width}");
+            _ = f.app.on_escape();
+            _ = f.app.on_escape();
+            assert!(!f.app.state.up_next_open && !f.app.state.lyrics.open);
+        }
     }
 
     #[test]
