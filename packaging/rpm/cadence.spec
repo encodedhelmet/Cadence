@@ -1,7 +1,7 @@
 %global appid com.github.encodedhelmet.Cadence
 
 Name:           cadence
-Version:        1.0.1
+Version:        1.0.2
 Release:        1%{?dist}
 Summary:        Music player for the COSMIC desktop
 
@@ -75,6 +75,11 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{appid}.metai
 %{_metainfodir}/%{appid}.metainfo.xml
 
 %changelog
+* Sun Dec 27 2026 encodedhelmet - 1.0.2-1
+- Add a button to the sidebar that creates a playlist
+- Animate the lyrics more smoothly, with light that passes over the words
+- Show long pauses in more lyrics, with dots that fill up
+
 * Sun Dec 27 2026 encodedhelmet - 1.0.1-1
 - Show the title, duration and other details of DSF files
 - Name the codec of DSF and DFF files
