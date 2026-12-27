@@ -253,7 +253,7 @@ fn file_uri(path: &Path) -> String {
 }
 
 /// Encodes all bytes but slashes and those that RFC 3986 calls unreserved.
-fn percent_encode(path: &Path) -> String {
+pub fn percent_encode(path: &Path) -> String {
     let mut out = String::new();
     for &byte in path.as_os_str().as_bytes() {
         if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {

@@ -365,7 +365,7 @@ fn without_drive(path: &[u8]) -> &[u8] {
 }
 
 /// Leaves alone what is not properly encoded.
-fn percent_decode(text: &[u8]) -> Vec<u8> {
+pub fn percent_decode(text: &[u8]) -> Vec<u8> {
     let digit = |byte: u8| char::from(byte).to_digit(16);
     let mut out = Vec::with_capacity(text.len());
     let mut rest = text;
