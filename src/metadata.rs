@@ -7,11 +7,14 @@ use gstreamer as gst;
 use gstreamer::glib;
 use gstreamer_pbutils as pbutils;
 use gstreamer_pbutils::prelude::*;
+use lofty::ape::ApeTag;
 use lofty::config::ParseOptions;
 use lofty::file::{AudioFile, FileType, TaggedFile, TaggedFileExt};
+use lofty::id3::v2::{Frame, Id3v2Tag};
+use lofty::ogg::tag::VorbisComments;
 use lofty::picture::PictureType;
 use lofty::probe::Probe;
-use lofty::tag::{Accessor, ItemKey, Tag};
+use lofty::tag::{Accessor, ItemKey, Tag, TagType};
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -54,7 +57,7 @@ fn apply_lofty(track: &mut Track, file: &TaggedFile) {
     let mut tags: Vec<&Tag> = file.tags().iter().collect();
     tags.sort_by_key(|tag| tag.tag_type() != primary);
 
-    let text = |key: ItemKey| tags.iter().find_map(|tag| joined(tag, &key));
+    let text = |key: ItemKey| tags.iter().find_map(|tag| joined(tag, key));
     let number = |get: fn(&Tag) -> Option<u32>| {
         tags.iter()
             .find_map(|tag| get(tag))
@@ -66,10 +69,15 @@ fn apply_lofty(track: &mut Track, file: &TaggedFile) {
     track.album_artist = text(ItemKey::AlbumArtist);
     track.composer = text(ItemKey::Composer);
     track.genre = text(ItemKey::Genre);
-    track.comment = text(ItemKey::Comment)
+    track.comment = text(ItemKey::Comment).or_else(|| {
         // ffmpeg's name for it in Vorbis comments.
-        .or_else(|| text(ItemKey::Unknown("DESCRIPTION".into())));
-    track.year = number(|tag| tag.year());
+        tags.iter()
+            .flat_map(|tag| own_fields(tag))
+            .filter(|(name, _)| name == "DESCRIPTION")
+            .map(|(_, value)| value.trim_matches(is_padding).to_owned())
+            .find(|value| !value.is_empty())
+    });
+    track.year = number(year);
     // Not every format splits up a value such as "3/12".
     let part = |key: ItemKey, index: usize| {
         let value = text(key)?;
@@ -95,16 +103,64 @@ fn apply_lofty(track: &mut Track, file: &TaggedFile) {
     track.codec = codec(&track.id, file).map(str::to_owned);
 }
 
+fn is_padding(c: char) -> bool {
+    c.is_whitespace() || c == '\0'
+}
+
 /// All values of a tag field, trimmed and without repeats.
-fn joined(tag: &Tag, key: &ItemKey) -> Option<String> {
+fn joined(tag: &Tag, key: ItemKey) -> Option<String> {
     let mut values: Vec<&str> = Vec::new();
     for value in tag.get_strings(key) {
-        let value = value.trim_matches(|c: char| c.is_whitespace() || c == '\0');
+        let value = value.trim_matches(is_padding);
         if !value.is_empty() && !values.contains(&value) {
             values.push(value);
         }
     }
     (!values.is_empty()).then(|| values.join(", "))
+}
+
+/// The year at the start of a date, whatever follows it.
+fn year(tag: &Tag) -> Option<u32> {
+    let date = tag
+        .get_string(ItemKey::Year)
+        .or_else(|| tag.get_string(ItemKey::RecordingDate))?;
+    let year = date.trim_start().get(..4)?;
+    // `parse` alone would take a sign.
+    let digits = year.bytes().all(|b| b.is_ascii_digit());
+    digits.then(|| year.parse().ok()).flatten()
+}
+
+/// The names and values of text fields as the format of the tag has them. A `Tag` keeps those that
+/// lofty has no `ItemKey` for out of its items, but gives them back when it is converted.
+fn own_fields(tag: &Tag) -> Vec<(String, String)> {
+    let field = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+    // As in `parse`, a malformed file must not take the scan down.
+    catch_unwind(AssertUnwindSafe(|| match tag.tag_type() {
+        TagType::VorbisComments => VorbisComments::from(tag.clone())
+            .items()
+            .map(|(name, value)| field(name, value))
+            .collect(),
+        TagType::Id3v2 => Id3v2Tag::from(tag.clone())
+            .into_iter()
+            .filter_map(|frame| match frame {
+                Frame::UserText(text) => Some(text),
+                _ => None,
+            })
+            .flat_map(|text| {
+                // One frame can hold several values.
+                let values = text.content.split('\0');
+                values
+                    .map(|value| field(&text.description, value))
+                    .collect::<Vec<_>>()
+            })
+            .collect(),
+        TagType::Ape => ApeTag::from(tag.clone())
+            .into_iter()
+            .filter_map(|item| Some(field(item.key(), item.value().text()?)))
+            .collect(),
+        _ => Vec::new(),
+    }))
+    .unwrap_or_default()
 }
 
 fn codec(path: &Path, file: &TaggedFile) -> Option<&'static str> {
@@ -142,10 +198,10 @@ fn mp4_codec(path: &Path) -> Option<&'static str> {
         .properties()
         .codec()
     {
-        Mp4Codec::AAC => Some("AAC"),
-        Mp4Codec::ALAC => Some("ALAC"),
-        Mp4Codec::MP3 => Some("MP3"),
-        Mp4Codec::FLAC => Some("FLAC"),
+        Some(Mp4Codec::AAC) => Some("AAC"),
+        Some(Mp4Codec::ALAC) => Some("ALAC"),
+        Some(Mp4Codec::MP3) => Some("MP3"),
+        Some(Mp4Codec::FLAC) => Some("FLAC"),
         _ => None,
     }
 }
@@ -235,18 +291,23 @@ pub fn lyrics(path: &Path) -> Vec<String> {
     let Ok(file) = parse(path, false) else {
         return Vec::new();
     };
-    let items = file.tags().iter().flat_map(Tag::items);
-    items
-        .filter(|item| match item.key() {
-            ItemKey::Lyrics => true,
-            ItemKey::Unknown(key) => OTHER_KEYS
-                .iter()
-                .any(|other| key.eq_ignore_ascii_case(other)),
-            _ => false,
-        })
-        .filter_map(|item| item.value().text())
-        .map(str::to_owned)
-        .collect()
+    let mut found: Vec<String> = Vec::new();
+    for tag in file.tags() {
+        let known = [ItemKey::Lyrics, ItemKey::UnsyncLyrics]
+            .into_iter()
+            .flat_map(|key| tag.get_strings(key))
+            .map(str::to_owned);
+        let other = own_fields(tag)
+            .into_iter()
+            .filter(|(name, _)| OTHER_KEYS.iter().any(|key| name.eq_ignore_ascii_case(key)))
+            .map(|(_, value)| value);
+        for text in known.chain(other) {
+            if !found.contains(&text) {
+                found.push(text);
+            }
+        }
+    }
+    found
 }
 
 /// The cover images in a directory, the best first. Each is only read when it is reached.
@@ -294,6 +355,105 @@ mod tests {
         let track = read(&path);
         assert_eq!(track.title.as_deref(), Some("Name"));
         assert_eq!((track.track_number, track.track_total), (Some(3), Some(12)));
+    }
+
+    /// A FLAC file with these Vorbis comments and no sound.
+    fn flac(comments: &[(&str, &str)]) -> Vec<u8> {
+        let mut block = 0u32.to_le_bytes().to_vec();
+        block.extend((comments.len() as u32).to_le_bytes());
+        for (name, value) in comments {
+            let comment = format!("{name}={value}");
+            block.extend((comment.len() as u32).to_le_bytes());
+            block.extend(comment.as_bytes());
+        }
+        let mut bytes = b"fLaC\0\0\0\x22\x10\0\x10\0\0\0\0\0\0\0".to_vec();
+        // 44100 Hz, two channels, 16 bits, one second.
+        bytes.extend(b"\x0a\xc4\x42\xf0\0\0\xac\x44");
+        bytes.extend([0; 16]);
+        bytes.push(0x84);
+        bytes.extend(&(block.len() as u32).to_be_bytes()[1..]);
+        bytes.extend(block);
+        bytes
+    }
+
+    /// An MP3 file with these ID3v2.4 frames and a moment of silence.
+    fn mp3(frames: &[(&str, &[u8])]) -> Vec<u8> {
+        let size = |len: usize| [21, 14, 7, 0].map(|shift| (len >> shift) as u8 & 0x7f);
+        let mut tag = Vec::new();
+        for (id, content) in frames {
+            tag.extend(id.as_bytes());
+            tag.extend(size(content.len()));
+            tag.extend([0; 2]);
+            tag.extend(*content);
+        }
+        let mut bytes = b"ID3\x04\0\0".to_vec();
+        bytes.extend(size(tag.len()));
+        bytes.extend(tag);
+        for _ in 0..4 {
+            // MPEG 1 layer 3, 128 kbit/s, 44100 Hz.
+            bytes.extend(b"\xff\xfb\x90\0");
+            bytes.extend([0; 413]);
+        }
+        bytes
+    }
+
+    #[test]
+    fn reads_lyrics_from_id3() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song.mp3");
+        let frames: [(&str, &[u8]); 2] = [
+            ("USLT", b"\x03eng\0Plain"),
+            ("TXXX", b"\x03SYNCEDLYRICS\0[00:01.00]Timed"),
+        ];
+        fs::write(&path, mp3(&frames)).unwrap();
+        let found = lyrics(&path);
+        assert_eq!(found.len(), 2);
+        assert!(found.contains(&"Plain".to_owned()));
+        assert!(found.contains(&"[00:01.00]Timed".to_owned()));
+    }
+
+    #[test]
+    fn reads_lyrics_from_vorbis_comments() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song.flac");
+        for name in [
+            "LYRICS",
+            "SYNCEDLYRICS",
+            "syncedlyrics",
+            "UNSYNCEDLYRICS",
+            "UNSYNCED LYRICS",
+        ] {
+            fs::write(&path, flac(&[(name, "Words")])).unwrap();
+            assert_eq!(lyrics(&path), ["Words"], "{name}");
+        }
+    }
+
+    #[test]
+    fn reads_years() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song.flac");
+        let year = |comments: &[(&str, &str)]| {
+            fs::write(&path, flac(comments)).unwrap();
+            read(&path).year
+        };
+        assert_eq!(year(&[("DATE", "2004")]), Some(2004));
+        assert_eq!(year(&[("DATE", "2004-05-06")]), Some(2004));
+        assert_eq!(year(&[("DATE", "2004/05")]), Some(2004));
+        assert_eq!(year(&[("DATE", " 2004")]), Some(2004));
+        assert_eq!(year(&[("DATE", "98")]), None);
+        assert_eq!(year(&[("DATE", "0000")]), None);
+        assert_eq!(year(&[("YEAR", "1999"), ("DATE", "2004")]), Some(1999));
+    }
+
+    #[test]
+    fn falls_back_to_the_description() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song.flac");
+        fs::write(&path, flac(&[("DESCRIPTION", "Note")])).unwrap();
+        assert_eq!(read(&path).comment.as_deref(), Some("Note"));
+        let comments = [("DESCRIPTION", "Note"), ("COMMENT", "Real")];
+        fs::write(&path, flac(&comments)).unwrap();
+        assert_eq!(read(&path).comment.as_deref(), Some("Real"));
     }
 
     #[test]
