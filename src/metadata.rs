@@ -8,9 +8,11 @@ use gstreamer::glib;
 use gstreamer_pbutils as pbutils;
 use gstreamer_pbutils::prelude::*;
 use lofty::ape::ApeTag;
-use lofty::config::ParseOptions;
+use lofty::config::{ParseOptions, ParsingMode};
 use lofty::file::{AudioFile, FileType, TaggedFile, TaggedFileExt};
 use lofty::id3::v2::{Frame, Id3v2Tag};
+use lofty::iff::aiff::AiffTextChunks;
+use lofty::iff::dff::DffTextChunks;
 use lofty::ogg::tag::VorbisComments;
 use lofty::picture::PictureType;
 use lofty::probe::Probe;
@@ -27,7 +29,9 @@ const MAX_ART_SIZE: u64 = 32 * 1024 * 1024;
 pub fn read(path: &Path) -> Track {
     let mut track = Track::untagged(path);
     track.file_size = fs::metadata(path).map_or(0, |m| m.len());
-    match parse(path, false) {
+    // Not `parse_leniently`: that leaves out what it cannot read, such as the date "2004/05", which
+    // GStreamer can.
+    match parse(path, false, ParsingMode::BestAttempt) {
         Ok(file) => apply_lofty(&mut track, &file),
         Err(why) => {
             tracing::debug!(?path, %why, "trying GStreamer for metadata");
@@ -39,10 +43,15 @@ pub fn read(path: &Path) -> Track {
     track
 }
 
-fn parse(path: &Path, art: bool) -> anyhow::Result<TaggedFile> {
+/// Leaves out malformed parts of the tags if the file cannot be read otherwise.
+fn parse_leniently(path: &Path, art: bool) -> anyhow::Result<TaggedFile> {
+    parse(path, art, ParsingMode::BestAttempt).or_else(|_| parse(path, art, ParsingMode::Relaxed))
+}
+
+fn parse(path: &Path, art: bool, mode: ParsingMode) -> anyhow::Result<TaggedFile> {
     // A malformed file must not take the scan down, even if it trips the parser.
     catch_unwind(AssertUnwindSafe(|| {
-        let options = ParseOptions::new().read_cover_art(art);
+        let options = ParseOptions::new().read_cover_art(art).parsing_mode(mode);
         Ok(Probe::open(path)?
             .options(options)
             .guess_file_type()?
@@ -69,14 +78,18 @@ fn apply_lofty(track: &mut Track, file: &TaggedFile) {
     track.album_artist = text(ItemKey::AlbumArtist);
     track.composer = text(ItemKey::Composer);
     track.genre = text(ItemKey::Genre);
-    track.comment = text(ItemKey::Comment).or_else(|| {
-        // ffmpeg's name for it in Vorbis comments.
-        tags.iter().find_map(|tag| {
-            let fields = own_fields(tag);
-            let descriptions = fields.iter().filter(|(name, _)| name == "DESCRIPTION");
-            join(descriptions.map(|(_, value)| value.as_str()))
+    let description = |tag: &Tag| {
+        let fields = own_fields(tag);
+        let descriptions = fields.iter().filter(|(name, _)| name == "DESCRIPTION");
+        join(descriptions.map(|(_, value)| value.as_str()))
+    };
+    track.comment = text(ItemKey::Comment)
+        .or_else(|| {
+            tags.iter()
+                .find_map(|tag| join(chunk_comments(tag).iter().map(String::as_str)))
         })
-    });
+        // ffmpeg's name for it in Vorbis comments.
+        .or_else(|| tags.iter().find_map(|tag| description(tag)));
     track.year = number(year);
     // Not every format splits up a value such as "3/12".
     let part = |key: ItemKey, index: usize| {
@@ -159,6 +172,23 @@ fn own_fields(tag: &Tag) -> Vec<(String, String)> {
             .into_iter()
             .filter_map(|item| Some(field(item.key(), item.value().text()?)))
             .collect(),
+        _ => Vec::new(),
+    }))
+    .unwrap_or_default()
+}
+
+/// The texts in the comment chunk of AIFF and DFF files, which lofty also keeps out of the items.
+fn chunk_comments(tag: &Tag) -> Vec<String> {
+    catch_unwind(AssertUnwindSafe(|| match tag.tag_type() {
+        TagType::AiffText => {
+            let comments = AiffTextChunks::from(tag.clone()).comments;
+            let comments = comments.into_iter().flatten();
+            comments.map(|comment| comment.text).collect()
+        }
+        TagType::DffText => {
+            let comments = DffTextChunks::from(tag.clone()).comments.into_iter();
+            comments.map(|comment| comment.text).collect()
+        }
         _ => Vec::new(),
     }))
     .unwrap_or_default()
@@ -271,7 +301,7 @@ fn apply_discoverer(track: &mut Track) -> anyhow::Result<()> {
 
 /// The pictures in a file, the best cover first.
 pub fn embedded_art(path: &Path) -> Vec<Vec<u8>> {
-    let Ok(file) = parse(path, true) else {
+    let Ok(file) = parse_leniently(path, true) else {
         return Vec::new();
     };
     let mut pictures: Vec<_> = file
@@ -290,7 +320,7 @@ pub fn embedded_art(path: &Path) -> Vec<Vec<u8>> {
 /// The lyrics in the tags of a file. Some programs write timed ones to a field of their own.
 pub fn lyrics(path: &Path) -> Vec<String> {
     const OTHER_KEYS: [&str; 3] = ["SYNCEDLYRICS", "UNSYNCEDLYRICS", "UNSYNCED LYRICS"];
-    let Ok(file) = parse(path, false) else {
+    let Ok(file) = parse_leniently(path, false) else {
         return Vec::new();
     };
     let mut found: Vec<String> = Vec::new();
@@ -462,7 +492,7 @@ mod tests {
     }
 
     #[test]
-    fn names_the_codec_of_dsd() {
+    fn reads_the_codec_and_comment_of_dsd() {
         let chunk = |id: &[u8], content: &[u8]| {
             let size = (content.len() as u64).to_be_bytes();
             [id, &size[..], content].concat()
@@ -473,16 +503,61 @@ mod tests {
             chunk(b"CHNL", b"\0\x02SLFTSRGT"),
             chunk(b"CMPR", b"DSD \0\0"),
         ];
+        // The date and kind of one comment, then its length and text.
+        let comments = b"\0\x01\x07\xd4\x05\x06\0\0\0\0\0\0\0\0\0\x0aMy comment";
         let content = [
             b"DSD ".to_vec(),
             chunk(b"FVER", b"\x01\x05\0\0"),
+            chunk(b"COMT", comments),
             chunk(b"PROP", &properties.concat()),
             chunk(b"DSD ", &[0x69; 64]),
         ];
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("song.dff");
         fs::write(&path, chunk(b"FRM8", &content.concat())).unwrap();
-        assert_eq!(read(&path).codec.as_deref(), Some("DSD"));
+        let track = read(&path);
+        assert_eq!(track.codec.as_deref(), Some("DSD"));
+        assert_eq!(track.comment.as_deref(), Some("My comment"));
+    }
+
+    #[test]
+    fn reads_the_comment_chunk_of_aiff() {
+        let chunk = |id: &[u8], content: &[u8]| {
+            let size = (content.len() as u32).to_be_bytes();
+            [id, &size[..], content].concat()
+        };
+        let content = [
+            b"AIFF".to_vec(),
+            // One channel, one frame, 16 bits, 44100 Hz.
+            chunk(
+                b"COMM",
+                b"\0\x01\0\0\0\x01\0\x10\x40\x0e\xac\x44\0\0\0\0\0\0",
+            ),
+            // The date and marker of one comment, then its length and text.
+            chunk(b"COMT", b"\0\x01\0\0\0\0\0\0\0\x04Note"),
+            chunk(b"SSND", &[0; 10]),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song.aiff");
+        fs::write(&path, chunk(b"FORM", &content.concat())).unwrap();
+        assert_eq!(read(&path).comment.as_deref(), Some("Note"));
+    }
+
+    #[test]
+    fn a_bad_frame_does_not_hide_lyrics_and_art() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("song.mp3");
+        let bad: [(&str, &[u8]); 2] = [("TDRC", "\x032004年".as_bytes()), ("TXXX", b"\x03")];
+        for frame in bad {
+            let frames: [(&str, &[u8]); 3] = [
+                frame,
+                ("USLT", b"\x03eng\0Plain"),
+                ("APIC", b"\x03image/png\0\x03\0cover"),
+            ];
+            fs::write(&path, mp3(&frames)).unwrap();
+            assert_eq!(lyrics(&path), ["Plain"], "{frame:?}");
+            assert_eq!(embedded_art(&path), [b"cover"], "{frame:?}");
+        }
     }
 
     #[test]
