@@ -782,10 +782,16 @@ impl App {
         if event.generation != player.generation() {
             return Task::none();
         }
+        // Moving on would start to play. Stopped, playing again tries the same track.
+        let paused = self.state.playback.status == PlayStatus::Paused;
         match event.kind {
             PlayerEventKind::EndOfTrack => {
                 // Some broken files just end at once. They must not repeat forever.
                 if player.position().is_none_or(|position| position.is_zero()) {
+                    if paused {
+                        self.stop();
+                        return Task::none();
+                    }
                     return self.track_failed();
                 }
                 self.failures = 0;
@@ -802,6 +808,10 @@ impl App {
                     None => String::new(),
                 };
                 let toast = self.toast(fl!("toast-unplayable", title = title));
+                if paused {
+                    self.stop();
+                    return toast;
+                }
                 Task::batch([toast, self.track_failed()])
             }
             PlayerEventKind::DurationChanged => {
@@ -1432,6 +1442,14 @@ mod tests {
                 kind: PlayerEventKind::EndOfTrack,
             }));
         }
+
+        fn fail_track(&mut self) {
+            let generation = self.app.player.as_ref().unwrap().generation();
+            self.send(Message::Player(PlayerEvent {
+                generation,
+                kind: PlayerEventKind::Error("gone".into()),
+            }));
+        }
     }
 
     #[test]
@@ -1494,6 +1512,58 @@ mod tests {
         f.send(Message::PlayRow(1));
         f.settle();
         assert_eq!((f.current(), f.status()), ("d".into(), PlayStatus::Playing));
+    }
+
+    #[test]
+    fn failing_while_paused_stays_on_the_track() {
+        let mut f = Fixture::new("ab");
+        f.send(Message::PlayRow(0));
+        f.send(Message::PlayPause);
+        f.send(Message::SeekPreview(10.0));
+        f.fail_track();
+        assert_eq!((f.current(), f.status()), ("a".into(), PlayStatus::Stopped));
+        assert_eq!(f.app.state.playback.position, Duration::ZERO);
+        assert_eq!(f.app.state.playback.queue_index, Some(0));
+        f.settle();
+        assert_eq!((f.current(), f.status()), ("a".into(), PlayStatus::Stopped));
+        // The file is fine by now.
+        f.send(Message::PlayPause);
+        f.settle();
+        assert_eq!((f.current(), f.status()), ("a".into(), PlayStatus::Playing));
+        // While playing, it is skipped.
+        f.fail_track();
+        assert_eq!((f.current(), f.status()), ("b".into(), PlayStatus::Playing));
+    }
+
+    #[test]
+    fn broken_tracks_are_skipped_once_unpaused() {
+        let mut f = Fixture::new("aBc");
+        f.send(Message::PlayRow(1));
+        f.send(Message::PlayPause);
+        f.settle();
+        assert_eq!((f.current(), f.status()), ("B".into(), PlayStatus::Stopped));
+        f.send(Message::PlayPause);
+        assert_eq!((f.current(), f.status()), ("B".into(), PlayStatus::Playing));
+        f.settle();
+        assert_eq!((f.current(), f.status()), ("c".into(), PlayStatus::Playing));
+
+        // Some just end instead.
+        f.send(Message::PlayRow(1));
+        f.send(Message::PlayPause);
+        let generation = f.app.player.as_ref().unwrap().generation();
+        f.send(Message::Player(PlayerEvent {
+            generation,
+            kind: PlayerEventKind::EndOfTrack,
+        }));
+        assert_eq!((f.current(), f.status()), ("B".into(), PlayStatus::Stopped));
+
+        let mut f = Fixture::new("A");
+        f.send(Message::PlayRow(0));
+        f.send(Message::PlayPause);
+        f.settle();
+        f.send(Message::PlayPause);
+        f.settle();
+        assert_eq!((f.current(), f.status()), ("A".into(), PlayStatus::Stopped));
     }
 
     #[test]
