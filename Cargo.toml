@@ -28,7 +28,7 @@ tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ureq = "3"
-walkdir = "2"
+walkdir = "3"
 
 [dependencies.libcosmic]
 git = "https://github.com/pop-os/libcosmic.git"
