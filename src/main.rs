@@ -4,6 +4,7 @@ mod app;
 mod config;
 mod covers;
 mod export;
+mod files;
 mod i18n;
 mod import;
 mod library;
