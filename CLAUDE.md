@@ -71,7 +71,7 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 ## Git and releases
 
 - Work on a branch and open a pull request against `main`.
-- Merge only when **every** check has finished and passed on the latest commit, package builds included. These take 20 to 30 minutes. A cancelled check has not passed. Never cancel a build; note that a new push cancels the running builds of the same branch. That includes `main`, so merge one pull request at a time and let `main` finish building before the next.
+- Merge only when **every** check has finished and passed on the latest commit, package builds included. These take 20 to 30 minutes. A cancelled check has not passed. Never cancel a build. Builds do not cancel each other, so several can run at once.
 - Delete the branch after merging.
 - Dependabot opens pull requests weekly, with libcosmic apart from the other crates. Push fixes to its branch. Before merging, look for changes in behavior that still compile: for lofty, write tests that pass on the old version first; for libcosmic, look at the app.
 - Never commit binaries, packages or a development environment. Packages are built by GitHub Actions and published only on the Releases page.
