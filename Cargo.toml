@@ -9,7 +9,7 @@ repository = "https://github.com/encodedhelmet/Cadence"
 
 [dependencies]
 anyhow = "1"
-dirs = "6"
+dirs = "7"
 futures = "0.3"
 gstreamer = "0.25"
 gstreamer-pbutils = "0.25"
