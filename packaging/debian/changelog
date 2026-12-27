@@ -1,3 +1,12 @@
+cadence (1.0.1-1) unstable; urgency=medium
+
+  * Show the title, duration and other details of DSF files
+  * Name the codec of DSF and DFF files
+  * Find album artists in fields named ALBUM ARTIST
+  * Show the lyrics and covers in more MP3 files with damaged tags
+
+ -- encodedhelmet <encodedhelmet@users.noreply.github.com>  Sun, 27 Dec 2026 20:05:29 +0000
+
 cadence (1.0.0-1) unstable; urgency=medium
 
   * Add an Up next panel, to see, skip to, remove or reshuffle what plays next
