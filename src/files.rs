@@ -14,29 +14,71 @@ use std::sync::atomic::{AtomicU32, Ordering};
 /// Replaces a file as a whole, so that a crash leaves either the old or the new one. Keeps the
 /// permissions of the old one, and writes through a symbolic link instead of replacing it.
 pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    replace_with(path, |file| file.write_all(bytes))
+}
+
+/// Like `replace`, for what is too large to have in memory.
+pub fn replace_with<E: From<io::Error>>(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> Result<(), E>,
+) -> Result<(), E> {
+    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let (temporary, mut file) = temporary(&target)?;
+    if let Ok(old) = fs::metadata(&target) {
+        _ = file.set_permissions(old.permissions());
+    }
+    let written = write(&mut file)
+        .and_then(|()| Ok(file.sync_all()?))
+        .and_then(|()| Ok(fs::rename(&temporary, &target)?));
+    if written.is_err() {
+        _ = fs::remove_file(&temporary);
+    }
+    written
+}
+
+/// Writes a file that must not be there yet. If it is, it stays as it is, and this returns false.
+pub fn create_with<E: From<io::Error>>(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> Result<(), E>,
+) -> Result<bool, E> {
+    if fs::symlink_metadata(path).is_ok() {
+        return Ok(false);
+    }
+    let (temporary, mut file) = temporary(path)?;
+    let created = write(&mut file).and_then(|()| {
+        file.sync_all()?;
+        // Takes the name, which someone else may have done in the meantime. Renaming alone would
+        // overwrite their file.
+        match File::create_new(path) {
+            Ok(_) => (),
+            Err(why) if why.kind() == ErrorKind::AlreadyExists => return Ok(false),
+            Err(why) => return Err(why.into()),
+        }
+        if let Err(why) = fs::rename(&temporary, path) {
+            _ = fs::remove_file(path);
+            return Err(why.into());
+        }
+        Ok(true)
+    });
+    if !matches!(created, Ok(true)) {
+        _ = fs::remove_file(&temporary);
+    }
+    created
+}
+
+/// Creates a hidden file beside `target`.
+fn temporary(target: &Path) -> io::Result<(PathBuf, File)> {
     static COUNTER: AtomicU32 = AtomicU32::new(0);
 
-    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    let (temporary, mut file) = loop {
+    loop {
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let temporary = target.with_file_name(format!(".cadence-{}-{n}.tmp", process::id()));
         match File::create_new(&temporary) {
             // Left behind by a crash. Process IDs are used again, in a sandbox most of all.
             Err(why) if why.kind() == ErrorKind::AlreadyExists => (),
-            file => break (temporary, file?),
+            file => return Ok((temporary, file?)),
         }
-    };
-    if let Ok(old) = fs::metadata(&target) {
-        _ = file.set_permissions(old.permissions());
     }
-    let written = file
-        .write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .and_then(|()| fs::rename(&temporary, &target));
-    if written.is_err() {
-        _ = fs::remove_file(&temporary);
-    }
-    written
 }
 
 /// JSON strings cannot hold file names that are not UTF-8, so those are kept as bytes.
@@ -85,6 +127,24 @@ mod tests {
         assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
         assert!(replace(&dir.path().join("gone/a"), b"").is_err());
+    }
+
+    #[test]
+    fn files_that_are_there_are_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a");
+        let create = |bytes: &'static [u8]| create_with(&path, |file| file.write_all(bytes));
+        assert!(create(b"one").unwrap());
+        assert!(!create(b"two").unwrap());
+        assert_eq!(fs::read(&path).unwrap(), b"one");
+        fs::remove_file(&path).unwrap();
+        let failed = create_with(&path, |_| Err(io::Error::other("no")));
+        assert!(failed.is_err());
+        // Someone else was faster.
+        let late = create_with(&path, |_| fs::write(&path, "theirs"));
+        assert!(!late.unwrap());
+        assert_eq!(fs::read(&path).unwrap(), b"theirs");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

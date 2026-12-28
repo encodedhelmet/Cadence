@@ -103,6 +103,8 @@ impl App {
             Some(Dialog::LoudVolume(percent)) => {
                 return self.set_volume(f64::from(percent) / 100.0);
             }
+            Some(Dialog::ExportBackup(include_music)) => return self.export_backup(include_music),
+            Some(Dialog::ImportBackup) => return self.import_backup(),
             None => (),
         }
         Task::none()

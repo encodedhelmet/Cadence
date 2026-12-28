@@ -4,9 +4,12 @@
 
 use crate::model::{RepeatMode, SortKey};
 use cosmic::cosmic_config::{self, CosmicConfigEntry, cosmic_config_derive::CosmicConfigEntry};
+use serde::{Deserialize, Serialize};
 
 /// Settings kept between runs.
-#[derive(Debug, Clone, CosmicConfigEntry, PartialEq)]
+#[derive(Debug, Clone, CosmicConfigEntry, PartialEq, Serialize, Deserialize)]
+// Backups of other versions may lack some.
+#[serde(default)]
 #[version = 1]
 pub struct Config {
     pub volume: f64,

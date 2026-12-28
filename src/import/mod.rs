@@ -146,17 +146,19 @@ fn read_file(path: &Path) -> io::Result<Option<Vec<u8>>> {
     Ok((bytes.len() as u64 <= MAX_SIZE).then_some(bytes))
 }
 
+/// A name fit for display, or `None` if nothing is left of it.
+pub fn one_line(text: &str) -> Option<String> {
+    let text: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(MAX_TITLE)
+        .collect();
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
 /// The title of the playlist, or else the name of its file.
 fn name(title: Option<&str>, path: &Path) -> String {
-    let one_line = |text: &str| {
-        let text: String = text
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .take(MAX_TITLE)
-            .collect();
-        let text = text.trim();
-        (!text.is_empty()).then(|| text.to_owned())
-    };
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     title
         .and_then(one_line)

@@ -154,7 +154,7 @@ fn settle(path: PathBuf, format: Format) -> Settled {
 }
 
 /// A file name for a playlist, which any file system accepts.
-fn suggested_name(playlist: &str, format: Format) -> String {
+pub fn suggested_name(playlist: &str, format: Format) -> String {
     let safe = |c: char| {
         if c.is_control() || r#"/\:*?"<>|"#.contains(c) {
             '_'
@@ -174,7 +174,7 @@ fn suggested_name(playlist: &str, format: Format) -> String {
     }
 }
 
-fn file_name(path: &Path) -> String {
+pub fn file_name(path: &Path) -> String {
     let name = path.file_name().unwrap_or_default();
     name.to_string_lossy().into_owned()
 }

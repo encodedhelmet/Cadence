@@ -37,10 +37,15 @@ pub fn file_size(bytes: u64) -> String {
     let kilobytes = bytes as f64 / 1000.0;
     if kilobytes < 1000.0 {
         fl!("size-kilobytes", size = format!("{kilobytes:.0}"))
-    } else {
+    } else if kilobytes < 1_000_000.0 {
         fl!(
             "size-megabytes",
             size = format!("{:.1}", kilobytes / 1000.0)
+        )
+    } else {
+        fl!(
+            "size-gigabytes",
+            size = format!("{:.1}", kilobytes / 1_000_000.0)
         )
     }
 }

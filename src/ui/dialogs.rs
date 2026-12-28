@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The dialogs about playlists and loud volume.
+//! The dialogs about playlists, loud volume and backups.
 
+use super::format;
 use crate::export::{Format, Options};
 use crate::fl;
 use crate::message::Message;
@@ -43,6 +44,16 @@ pub fn view(state: &State) -> Option<Element<'_, Message>> {
                 widget::button::suggested(fl!("loud-volume-raise"))
                     .on_press(Message::DialogConfirm),
             ),
+        Dialog::ExportBackup(include_music) => export_backup(state, *include_music),
+        Dialog::ImportBackup => widget::dialog()
+            .title(fl!("backup-import"))
+            .body(fl!(
+                "backup-import-body",
+                folder = state.music_dir.display().to_string()
+            ))
+            .primary_action(
+                widget::button::suggested(fl!("import-choose")).on_press(Message::DialogConfirm),
+            ),
     };
 
     let dialog = dialog
@@ -74,14 +85,6 @@ fn named<'a>(title: String, confirm: String, text: &'a str) -> widget::Dialog<'a
 }
 
 fn export<'a>(options: Options) -> widget::Dialog<'a, Message> {
-    let spacing = theme::spacing();
-    let setting = |label: String, control: Element<'a, Message>| {
-        widget::row::with_capacity(2)
-            .push(widget::text::body(label).width(Length::Fill))
-            .push(control)
-            .spacing(spacing.space_s)
-            .align_y(Alignment::Center)
-    };
     let format = widget::dropdown(
         &Format::NAMES[..],
         Some(options.format.index()),
@@ -110,7 +113,43 @@ fn export<'a>(options: Options) -> widget::Dialog<'a, Message> {
                 .push(setting(fl!("format"), format.into()))
                 .push(setting(fl!("relative-paths"), relative.into()))
                 .push(widget::text::caption(explanation))
-                .spacing(spacing.space_s),
+                .spacing(theme::spacing().space_s),
         )
         .primary_action(widget::button::suggested(fl!("export")).on_press(Message::DialogConfirm))
+}
+
+fn export_backup<'a>(state: &State, include_music: bool) -> widget::Dialog<'a, Message> {
+    let explanation = if include_music {
+        let size = state.library.values().map(|track| track.file_size).sum();
+        fl!(
+            "backup-music-on",
+            count = state.library.len(),
+            size = format::file_size(size)
+        )
+    } else {
+        fl!("backup-music-off")
+    };
+    let music = widget::toggler(include_music).on_toggle(Message::DialogBackupMusic);
+    widget::dialog()
+        .title(fl!("backup-export"))
+        .control(
+            widget::column::with_capacity(2)
+                .push(setting(fl!("backup-music"), music.into()))
+                .push(widget::text::caption(explanation))
+                .spacing(theme::spacing().space_s),
+        )
+        .primary_action(
+            widget::button::suggested(fl!("export"))
+                .on_press_maybe(state.can_export_backup().then_some(Message::DialogConfirm)),
+        )
+}
+
+/// A line with a label and what sets it.
+fn setting<'a>(label: String, control: Element<'a, Message>) -> Element<'a, Message> {
+    widget::row::with_capacity(2)
+        .push(widget::text::body(label).width(Length::Fill))
+        .push(control)
+        .spacing(theme::spacing().space_s)
+        .align_y(Alignment::Center)
+        .into()
 }

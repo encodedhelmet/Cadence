@@ -12,6 +12,7 @@ A music player for the [COSMIC](https://system76.com/cosmic) desktop, written in
 - **Volume:** see it as a percentage. If you turn on the warning in the settings, Cadence asks before you raise the volume above a limit, 60% unless you change it.
 - **Lyrics:** read along in time with the music, word by word where the lyrics have times for words. Dots count down long pauses. They come from your files or are looked up online.
 - **Playlists:** create, import and export them. Drag them into order in the sidebar, and drag the tracks within them. Cadence reads and writes M3U8, M3U, PLS, XSPF and WPL files, and matches imported tracks to your library.
+- **Backup:** export your settings and playlists to a `.zip` file, with your music if you like, and import it on this or another computer.
 - **Selection:** select several tracks to queue them, add them to a playlist or remove them together.
 - **Track details:** see the tags, codec, bitrate, sample rate, file location and more.
 - **Formats:** play FLAC, MP3, Opus, Vorbis, AAC, WAV and others, depending on your GStreamer plugins.
@@ -139,6 +140,14 @@ To create a playlist, choose **New playlist…** in the sidebar. To rename or de
 To select tracks, hold <kbd>Ctrl</kbd> and click them, or hold <kbd>Shift</kbd> and click to select all from the last clicked track to this one. With both keys, that range is added to the selection. <kbd>Ctrl</kbd>+<kbd>A</kbd> selects the whole list, and <kbd>Escape</kbd> clears the selection. The bar below the list, and the menu of any selected track, act on all of them. A click without these keys plays the track.
 
 To arrange a playlist, drag its tracks up or down. A line shows where they will land, and the list scrolls when you get near its edges. Dragging a selected track moves all selected ones. <kbd>Escape</kbd> cancels. **Move up** and **Move down** in the menu of a track do the same step by step. Neither works while you search.
+
+To back up Cadence or move to another computer, open **Settings** and choose **Export…** under **Backup**. The `.zip` file has your settings and playlists, and your songs too if you turn on **Include music files**. The cover images and `.lrc` files beside the songs come with them. Other players can open the playlists in it.
+
+To bring a backup back, choose **Import…** there. Playlists are added to those you have, and your settings are replaced, though the volume is never raised. Songs that you do not have yet are copied to your music folder. No file is overwritten. The Flatpak may not write to that folder, so before you import songs, allow it and restart Cadence:
+
+```sh
+flatpak override --user --filesystem=xdg-music com.github.encodedhelmet.Cadence
+```
 
 To play another folder, name it on the command line:
 

@@ -2,6 +2,7 @@
 
 //! The application: its state, and what each message does to it.
 
+mod backup;
 mod browsing;
 mod covers;
 mod instance;
@@ -480,6 +481,22 @@ impl App {
             Message::PlaylistExported(name, result) => return self.playlist_exported(name, result),
             Message::ImportPlaylists => return self.import_playlists(),
             Message::PlaylistsImported(result) => return self.playlists_imported(result),
+
+            // Backups
+            Message::ExportBackupDialog if self.state.can_export_backup() => {
+                self.state.dialog = Some(Dialog::ExportBackup(false));
+            }
+            Message::ImportBackupDialog if !self.state.backup_running => {
+                self.state.dialog = Some(Dialog::ImportBackup);
+            }
+            Message::ExportBackupDialog | Message::ImportBackupDialog => (),
+            Message::DialogBackupMusic(include) => {
+                if let Some(Dialog::ExportBackup(include_music)) = &mut self.state.dialog {
+                    *include_music = include;
+                }
+            }
+            Message::BackupExported(result) => return self.backup_exported(result),
+            Message::BackupImported(result) => return self.backup_imported(result),
 
             // Window
             Message::ModifiersChanged(modifiers) => {

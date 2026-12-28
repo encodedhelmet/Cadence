@@ -2,6 +2,7 @@
 
 //! Tests that send messages to a real `App` with a silent player.
 
+mod backup;
 mod browsing;
 mod dragging;
 mod instance;

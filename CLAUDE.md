@@ -34,9 +34,10 @@ It follows the Elm architecture:
 | `covers.rs` | Small covers for the rows in view, and the art of the current track |
 | `playlists.rs` | Playlists and the JSON file they are kept in |
 | `import/`, `export/` | M3U8, M3U, PLS, XSPF and WPL files |
+| `backup/` | Settings, playlists and music in a ZIP file, and back |
 | `lyrics/` | Lyrics beside the track, in its tags, saved earlier, or from LRCLIB |
 | `config.rs` | Settings, kept by cosmic-config |
-| `files.rs` | Replaces a file as a whole: playlists, exports, saved lyrics and the library cache. Keeps paths in JSON |
+| `files.rs` | Replaces a file as a whole: playlists, exports, backups, saved lyrics and the library cache. Keeps paths in JSON |
 | `ui/mod.rs` | Entry points of the views, and shared helpers |
 | `ui/tracks.rs`, `ui/browse.rs` | Track lists; the Albums and Artists pages |
 | `ui/selection_bar.rs`, `app/selection.rs` | What can be done with the selected rows. `model::Selection` holds which these are |
@@ -75,8 +76,9 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 ## Rules for the code
 
 - Never change the user's music files.
+- Backups are untrusted too: `backup/read.rs` only writes music and the covers and lyrics beside it, only below the music folder, and never over a file.
 - Playlist files and lyrics are untrusted: parsing must not panic, hang or use much memory. The XML parser takes quadratic time for many attributes or namespaces, so `import/parse.rs` checks their number first.
-- Write files with `files::replace`, which keeps their permissions and never leaves them half written.
+- Write files with `files::replace` or `replace_with`, or `create_with` where nothing may be overwritten. This keeps their permissions and never leaves them half written.
 - Only LRCLIB may be contacted, only for lyrics, and only with the title, artist, album and duration of a track. The user can turn this off. Do not add other services without asking.
 - Text for the user goes in `i18n/en/cadence.ftl` and is used through `fl!()`.
 - Take colors, spacing and corner radii from the theme; do not hard-code them. Icons are named in `ui/icons.rs` and must exist in the COSMIC icon theme.

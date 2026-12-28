@@ -3,6 +3,7 @@
 //! Starts the application, or passes a folder to the one that is already running.
 
 mod app;
+mod backup;
 mod config;
 mod covers;
 mod export;
