@@ -39,7 +39,12 @@ pub enum Message {
     /// No step has followed the one with this number for a while.
     SeekStepped(u64),
     SeekTo(Duration),
+    /// The volume slider was moved, from 0 to 1.
     SetVolume(f64),
+    /// Whether to ask before the volume goes above the limit.
+    SetVolumeWarning(bool),
+    /// In percent.
+    SetVolumeLimit(u8),
     ToggleMute,
     ToggleShuffle,
     CycleRepeat,

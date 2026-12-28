@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The dialogs about playlists.
+//! The dialogs about playlists and loud volume.
 
 use crate::export::{Format, Options};
 use crate::fl;
@@ -35,6 +35,14 @@ pub fn view(state: &State) -> Option<Element<'_, Message>> {
                 widget::button::destructive(fl!("delete")).on_press(Message::DialogConfirm),
             ),
         Dialog::ExportPlaylist(_, options) => export(*options),
+        Dialog::LoudVolume(_) => widget::dialog()
+            .title(fl!("loud-volume-title", limit = state.volume_warning.limit))
+            .body(fl!("loud-volume-body"))
+            .icon(widget::icon::from_name("dialog-warning-symbolic").size(32))
+            .primary_action(
+                widget::button::suggested(fl!("loud-volume-raise"))
+                    .on_press(Message::DialogConfirm),
+            ),
     };
 
     let dialog = dialog

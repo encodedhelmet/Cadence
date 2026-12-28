@@ -6,7 +6,7 @@ use super::seek_steps::SeekSteps;
 use super::{artwork, ellipsized, format, icon_button, icons, subtitle, with_tooltip};
 use crate::fl;
 use crate::message::Message;
-use crate::model::{ContextPage, PlayStatus, RepeatMode, State};
+use crate::model::{ContextPage, Dialog, PlayStatus, RepeatMode, State};
 use cosmic::cosmic_theme::Layer;
 use cosmic::iced::widget::svg;
 use cosmic::iced::{Alignment, Length};
@@ -18,14 +18,18 @@ use std::time::Duration;
 const WIDE: f32 = 860.0;
 /// Below this width the buttons stay small at any interface density, or the slider would vanish.
 const NARROW: f32 = 480.0;
+/// Of the icons in the buttons for panels and modes.
+const ICON_SIZE: u16 = 16;
 const VOLUME_WIDTH: f32 = 96.0;
+/// Fits "100%", so that the slider stays in place.
+const PERCENT_WIDTH: f32 = 36.0;
 const TIME_WIDTH: f32 = 44.0;
 
 pub fn view(state: &State) -> Element<'_, Message> {
     let spacing = theme::spacing();
     let bar = widget::responsive(|size| {
         if size.width >= WIDE {
-            wide(state)
+            wide(state, size.width)
         } else {
             compact(state, size.width < NARROW)
         }
@@ -39,21 +43,28 @@ pub fn view(state: &State) -> Element<'_, Message> {
 }
 
 /// Track on the left, transport in the middle, modes and volume on the right.
-fn wide(state: &State) -> Element<'_, Message> {
+fn wide(state: &State, width: f32) -> Element<'_, Message> {
     let spacing = theme::spacing();
+    // A third each keeps the transport in the middle, unless the options need more than that.
+    let third = (width - 2.0 * f32::from(spacing.space_s)) / 3.0;
+    let options_width = if third < options_width() {
+        Length::Shrink
+    } else {
+        Length::FillPortion(1)
+    };
     let transport = widget::column::with_capacity(2)
         .push(transport(state, false))
         .push(seek(state))
         .align_x(Alignment::Center)
         .width(Length::FillPortion(1));
-    let options = widget::row::with_capacity(5)
-        .push(widget::space::horizontal())
+    let options = widget::row::with_capacity(4)
+        .push_maybe((options_width != Length::Shrink).then(widget::space::horizontal))
         .push(panels(state, false))
         .push(modes(state, false))
         .push(volume_slider(state))
         .spacing(spacing.space_xxs)
         .align_y(Alignment::Center)
-        .width(Length::FillPortion(1));
+        .width(options_width);
     widget::row::with_capacity(3)
         .push(widget::container(track(state, 56.0)).width(Length::FillPortion(1)))
         .push(transport)
@@ -61,6 +72,13 @@ fn wide(state: &State) -> Element<'_, Message> {
         .spacing(spacing.space_s)
         .align_y(Alignment::Center)
         .into()
+}
+
+/// What the panels, the modes and the volume take up in the wide bar.
+fn options_width() -> f32 {
+    let (padding, spacing) = button_metrics(false);
+    let buttons = 5 * (ICON_SIZE + 2 * padding) + 3 * spacing;
+    f32::from(buttons + 2 * theme::spacing().space_xxs) + VOLUME_WIDTH + PERCENT_WIDTH
 }
 
 /// Two rows: track and transport, then the slider and the modes.
@@ -279,7 +297,7 @@ fn toggle<'a>(
     padding: u16,
     message: Message,
 ) -> Element<'a, Message> {
-    let mut icon = icon.icon().size(16);
+    let mut icon = icon.icon().size(ICON_SIZE);
     if on {
         icon = icon.class(theme::Svg::Custom(Rc::new(|theme| svg::Style {
             color: Some(theme.cosmic().accent_text_color().into()),
@@ -297,12 +315,27 @@ fn toggle<'a>(
     with_tooltip(button, label)
 }
 
+/// The slider and its percentage.
 fn volume_slider(state: &State) -> Element<'_, Message> {
     let playback = &state.playback;
     let shown = if playback.muted { 0.0 } else { playback.volume };
-    widget::slider(0.0..=1.0, shown, Message::SetVolume)
+    let slider = widget::slider(0.0..=1.0, shown, Message::SetVolume)
         .step(0.01)
         .width(Length::Fixed(VOLUME_WIDTH))
-        .name(fl!("volume"))
+        .name(fl!("volume"));
+    // The dialog keeps the release of the mouse button from the slider, which would go on following
+    // the pointer afterwards. As another widget it starts anew, and forgets that it is dragged.
+    let slider: Element<_> = if matches!(state.dialog, Some(Dialog::LoudVolume(_))) {
+        widget::mouse_area(slider).into()
+    } else {
+        slider.into()
+    };
+    let percent = widget::text::caption(fl!("percent", value = playback.percent()))
+        .width(Length::Fixed(PERCENT_WIDTH))
+        .align_x(Alignment::End);
+    widget::row::with_capacity(2)
+        .push(slider)
+        .push(percent)
+        .align_y(Alignment::Center)
         .into()
 }

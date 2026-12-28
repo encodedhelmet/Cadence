@@ -10,6 +10,10 @@ use cosmic::cosmic_config::{self, CosmicConfigEntry, cosmic_config_derive::Cosmi
 #[version = 1]
 pub struct Config {
     pub volume: f64,
+    /// Whether to ask before the volume goes above `volume_limit`.
+    pub volume_warning: bool,
+    /// In percent.
+    pub volume_limit: u8,
     pub shuffle: bool,
     pub repeat: RepeatMode,
     pub sort: SortKey,
@@ -22,6 +26,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             volume: 0.8,
+            volume_warning: false,
+            volume_limit: 60,
             shuffle: false,
             repeat: RepeatMode::default(),
             sort: SortKey::default(),

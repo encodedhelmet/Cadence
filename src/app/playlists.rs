@@ -100,6 +100,9 @@ impl App {
                 }
             }
             Some(Dialog::ExportPlaylist(id, options)) => return self.export_playlist(id, options),
+            Some(Dialog::LoudVolume(percent)) => {
+                return self.set_volume(f64::from(percent) / 100.0);
+            }
             None => (),
         }
         Task::none()

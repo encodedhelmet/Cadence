@@ -13,6 +13,7 @@ mod selection;
 mod settings;
 #[cfg(test)]
 mod tests;
+mod volume;
 
 pub use instance::Flags;
 
@@ -24,7 +25,9 @@ use crate::export;
 use crate::library::{self, Index};
 use crate::library_cache::Cache;
 use crate::message::Message;
-use crate::model::{DIALOG_INPUT, Dialog, Page, PlayStatus, RepeatMode, SEARCH_INPUT, State};
+use crate::model::{
+    DIALOG_INPUT, Dialog, Page, PlayStatus, RepeatMode, SEARCH_INPUT, State, VolumeWarning,
+};
 use crate::player::Player;
 use crate::playlists::Store;
 use crate::queue::Queue;
@@ -316,13 +319,15 @@ impl App {
                 self.state.lyrics.following = true;
                 self.seek(position);
             }
-            Message::SetVolume(volume) => {
-                if volume.is_finite() {
-                    self.state.playback.volume = volume.clamp(0.0, 1.0);
-                    self.state.playback.muted = false;
-                    self.apply_volume();
-                    return self.settings_changed();
-                }
+            Message::SetVolume(volume) => return self.move_volume(volume),
+            Message::SetVolumeWarning(on) => {
+                self.state.volume_warning.on = on;
+                return self.settings_changed();
+            }
+            Message::SetVolumeLimit(limit) => {
+                self.state.volume_warning.limit =
+                    limit.clamp(VolumeWarning::MIN, VolumeWarning::MAX);
+                return self.settings_changed();
             }
             Message::ToggleMute => {
                 self.state.playback.muted = !self.state.playback.muted;
