@@ -21,8 +21,10 @@ pub type TrackId = Arc<Path>;
 pub type PlaylistId = u64;
 
 /// Everything known about one audio file. Absent tags are `None`, never placeholder text.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Track {
+    /// Not every path fits in JSON, so whoever stores a track has to keep this apart.
+    #[serde(skip, default = "no_id")]
     pub id: TrackId,
     pub title: Option<String>,
     pub artist: Option<String>,
@@ -45,6 +47,10 @@ pub struct Track {
     pub bit_depth: Option<u8>,
     pub channels: Option<u8>,
     pub file_size: u64,
+}
+
+fn no_id() -> TrackId {
+    Arc::from(Path::new(""))
 }
 
 impl Track {

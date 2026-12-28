@@ -2,6 +2,7 @@
 
 //! Finding the user's music, and searching, sorting and grouping it.
 
+use crate::library_cache::{Cache, Entries, Entry, Stamp};
 use crate::model::{AlbumEntry, ArtistEntry, Page, SortKey, Track, TrackId};
 use crate::{fl, metadata};
 use std::cmp::Ordering;
@@ -18,15 +19,52 @@ const EXTENSIONS: &[&str] = &[
     "mpp", "oga", "ogg", "opus", "snd", "spx", "tta", "wav", "wave", "weba", "wma", "wv",
 ];
 
-/// The user's music directory.
+/// The user's music directory, as an absolute path.
 pub fn default_dir() -> PathBuf {
-    dirs::audio_dir()
+    let dir = dirs::audio_dir()
         .or_else(|| dirs::home_dir().map(|home| home.join("Music")))
-        .unwrap_or_else(|| PathBuf::from("Music"))
+        .unwrap_or_else(|| PathBuf::from("Music"));
+    std::path::absolute(&dir).unwrap_or(dir)
 }
 
 /// Reads all music below a directory. The error is a message for the user.
 pub fn scan(dir: &Path) -> Result<Vec<Arc<Track>>, String> {
+    let files = list(dir)?;
+    let tracks = read_all(&files, &Entries::new());
+    Ok(tracks.into_iter().map(|(track, _)| track).collect())
+}
+
+/// Like `scan`, but only reads files that are new or changed since the cache was written, or all of
+/// them if `fresh` is set. Updates the cache.
+pub fn scan_cached(dir: &Path, cache: &Cache, fresh: bool) -> Result<Vec<Arc<Track>>, String> {
+    let files = list(dir)?;
+    let old = cache.load();
+    let none = Entries::new();
+    let tracks = read_all(&files, if fresh { &none } else { &old });
+
+    let new: Entries = tracks
+        .iter()
+        // Without a duration the file could not be read. That may be for want of a codec, so it
+        // is tried again next time.
+        .filter(|(track, _)| track.duration.is_some())
+        .filter_map(|(track, stamp)| {
+            let entry = Entry {
+                stamp: (*stamp)?,
+                track: track.clone(),
+            };
+            Some((track.id.clone(), entry))
+        })
+        .collect();
+    if new != old
+        && let Err(why) = cache.save(&new)
+    {
+        tracing::warn!(error = format!("{why:#}"), "the library cache is not kept");
+    }
+    Ok(tracks.into_iter().map(|(track, _)| track).collect())
+}
+
+/// Finds all music below a directory. The error is a message for the user.
+fn list(dir: &Path) -> Result<Vec<PathBuf>, String> {
     let shown = dir.display().to_string();
     if !dir.is_dir() {
         return Err(fl!("scan-missing", dir = shown));
@@ -35,10 +73,7 @@ pub fn scan(dir: &Path) -> Result<Vec<Arc<Track>>, String> {
         tracing::error!(?dir, %why, "cannot read the music directory");
         return Err(fl!("scan-unreadable", dir = shown));
     }
-    let files = find_files(dir);
-    let tracks = read_all(&files);
-    tracing::info!(?dir, count = tracks.len(), "scanned");
-    Ok(tracks)
+    Ok(find_files(dir))
 }
 
 fn find_files(dir: &Path) -> Vec<PathBuf> {
@@ -68,13 +103,15 @@ fn is_music(path: &Path) -> bool {
         .is_some_and(|e| EXTENSIONS.contains(&e.to_lowercase().as_str()))
 }
 
-/// Reads the files on all cores, keeping their order.
-fn read_all(files: &[PathBuf]) -> Vec<Arc<Track>> {
+/// Reads the files on all cores, keeping their order. Those that have not changed are taken from
+/// `known` instead.
+fn read_all(files: &[PathBuf], known: &Entries) -> Vec<(Arc<Track>, Option<Stamp>)> {
     let workers = thread::available_parallelism()
         .map_or(4, usize::from)
         .min(files.len());
     let next = AtomicUsize::new(0);
-    let mut tracks: Vec<(usize, Arc<Track>)> = thread::scope(|scope| {
+    let read = AtomicUsize::new(0);
+    let mut tracks: Vec<(usize, (Arc<Track>, Option<Stamp>))> = thread::scope(|scope| {
         let handles: Vec<_> = (0..workers)
             .map(|_| {
                 scope.spawn(|| {
@@ -84,7 +121,19 @@ fn read_all(files: &[PathBuf]) -> Vec<Arc<Track>> {
                         let Some(path) = files.get(i) else {
                             return tracks;
                         };
-                        tracks.push((i, Arc::new(metadata::read(path))));
+                        // Taken first, so that a change while the file is read is noticed next time.
+                        let stamp = Stamp::of(path);
+                        let track = known
+                            .get(path.as_path())
+                            .filter(|entry| Some(entry.stamp) == stamp)
+                            .map_or_else(
+                                || {
+                                    read.fetch_add(1, atomic::Ordering::Relaxed);
+                                    Arc::new(metadata::read(path))
+                                },
+                                |entry| entry.track.clone(),
+                            );
+                        tracks.push((i, (track, stamp)));
                     }
                 })
             })
@@ -95,6 +144,8 @@ fn read_all(files: &[PathBuf]) -> Vec<Arc<Track>> {
             .collect()
     });
     tracks.sort_unstable_by_key(|(i, _)| *i);
+    let read = read.into_inner();
+    tracing::info!(count = tracks.len(), read, "read the library");
     tracks.into_iter().map(|(_, track)| track).collect()
 }
 

@@ -10,6 +10,7 @@ mod files;
 mod i18n;
 mod import;
 mod library;
+mod library_cache;
 mod lyrics;
 mod message;
 mod metadata;
