@@ -5,8 +5,9 @@
 use crate::covers::{Art, Covers};
 use crate::export;
 use crate::lyrics;
+use cosmic::iced::keyboard::Modifiers;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -240,6 +241,67 @@ pub enum LyricsStatus {
     Ready(lyrics::Lyrics),
 }
 
+/// The rows that the user selected, as indexes into `State::rows`. It does not know how many rows
+/// there are, so whoever changes the rows has to clear it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Selection {
+    rows: BTreeSet<usize>,
+    /// Where a range starts: the row that was last clicked other than to end a range.
+    anchor: Option<usize>,
+}
+
+impl Selection {
+    /// Adds a row, or removes it if it was selected.
+    pub fn toggle(&mut self, index: usize) {
+        if !self.rows.remove(&index) {
+            self.rows.insert(index);
+        }
+        self.anchor = Some(index);
+    }
+
+    /// Selects the rows from the anchor to this one, in place of the others or, to `keep` them, as
+    /// well. Without an anchor, that is this row alone.
+    pub fn extend(&mut self, index: usize, keep: bool) {
+        let anchor = *self.anchor.get_or_insert(index);
+        if !keep {
+            self.rows.clear();
+        }
+        self.rows.extend(anchor.min(index)..=anchor.max(index));
+    }
+
+    /// Selects as many rows as there are.
+    pub fn all(&mut self, len: usize) {
+        self.rows = (0..len).collect();
+    }
+
+    /// Makes a range start at this row, without selecting it.
+    pub fn set_anchor(&mut self, index: usize) {
+        self.anchor = Some(index);
+    }
+
+    /// Forgets the anchor, too.
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn contains(&self, index: usize) -> bool {
+        self.rows.contains(&index)
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// From the first row to the last, in whatever order they were selected.
+    pub fn iter(&self) -> impl Iterator<Item = usize> {
+        self.rows.iter().copied()
+    }
+}
+
 /// All that the views read. The engine keeps it current; views never change it.
 #[derive(Debug, Default)]
 pub struct State {
@@ -250,6 +312,11 @@ pub struct State {
     pub page: Page,
     /// Tracks of the current page, filtered by `search` and sorted. Empty on Albums and Artists.
     pub rows: Vec<Row>,
+    /// Which of the rows are selected. Cleared when they change.
+    pub selection: Selection,
+    /// The modifier keys that a click counts with: those held now or, while the left mouse button
+    /// is down, those held when it was pressed.
+    pub modifiers: Modifiers,
     /// Filtered by `search` too. Singles come after the others.
     pub albums: Vec<AlbumEntry>,
     pub artists: Vec<ArtistEntry>,
@@ -286,6 +353,13 @@ impl State {
                 Page::Albums | Page::Artists => !self.library.is_empty(),
                 _ => self.rows.iter().any(|row| row.available),
             }
+    }
+
+    /// The selected rows, in the order they are listed.
+    pub fn selected_rows(&self) -> impl Iterator<Item = &Row> {
+        self.selection
+            .iter()
+            .filter_map(|index| self.rows.get(index))
     }
 
     pub fn playlist(&self, id: PlaylistId) -> Option<&Playlist> {
@@ -341,6 +415,54 @@ impl AlbumRows {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn selected(selection: &Selection) -> Vec<usize> {
+        selection.iter().collect()
+    }
+
+    #[test]
+    fn rows_are_toggled() {
+        let mut selection = Selection::default();
+        for index in [5, 1, 3, 1] {
+            selection.toggle(index);
+        }
+        assert_eq!(selected(&selection), [3, 5]);
+        assert!(selection.contains(3) && !selection.contains(1));
+        assert_eq!(selection.len(), 2);
+        selection.clear();
+        assert!(selection.is_empty());
+    }
+
+    #[test]
+    fn ranges_start_where_the_user_last_clicked() {
+        let mut selection = Selection::default();
+        selection.extend(4, false);
+        assert_eq!(selected(&selection), [4], "nothing was clicked before");
+        selection.extend(6, false);
+        assert_eq!(selected(&selection), [4, 5, 6]);
+        selection.extend(2, false);
+        assert_eq!(selected(&selection), [2, 3, 4], "the start stays");
+        selection.toggle(8);
+        selection.extend(9, true);
+        assert_eq!(selected(&selection), [2, 3, 4, 8, 9]);
+        selection.set_anchor(1);
+        assert_eq!(selected(&selection), [2, 3, 4, 8, 9]);
+        selection.extend(0, false);
+        assert_eq!(selected(&selection), [0, 1]);
+        selection.clear();
+        selection.extend(3, true);
+        assert_eq!(selected(&selection), [3], "forgotten with the selection");
+    }
+
+    #[test]
+    fn all_rows_are_selected() {
+        let mut selection = Selection::default();
+        selection.toggle(1);
+        selection.all(3);
+        assert_eq!(selected(&selection), [0, 1, 2]);
+        selection.all(0);
+        assert!(selection.is_empty());
+    }
 
     #[test]
     fn album_rows_have_headings_if_there_are_singles() {

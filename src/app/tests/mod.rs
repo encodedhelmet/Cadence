@@ -7,6 +7,7 @@ mod instance;
 mod lyrics;
 mod playback;
 mod playlists;
+mod selection;
 mod settings;
 
 use super::*;

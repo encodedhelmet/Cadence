@@ -5,6 +5,7 @@
 use crate::model::{RepeatMode, TrackId};
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
+use std::collections::HashSet;
 
 /// How many played entries `previous` can retrace.
 const HISTORY_LIMIT: usize = 10_000;
@@ -21,7 +22,8 @@ struct Entry {
 pub enum Removed {
     Nothing,
     Other,
-    /// The current entry. The one after it is current now, if there is one.
+    /// The current entry, and maybe others. The next one that is left is current now, if there is
+    /// one.
     Current,
 }
 
@@ -97,10 +99,7 @@ impl Queue {
     /// or a random one when shuffling.
     pub fn set(&mut self, tracks: impl IntoIterator<Item = TrackId>, start: Option<usize>) {
         self.clear();
-        for track in tracks {
-            let entry = self.entry(track);
-            self.original.push(entry);
-        }
+        self.original = self.entries(tracks);
         self.order = self.original.clone();
         if self.order.is_empty() {
             return;
@@ -285,9 +284,9 @@ impl Queue {
         }
     }
 
-    /// Inserts a track right after the current one.
-    pub fn play_next(&mut self, track: TrackId) {
-        let entry = self.entry(track);
+    /// Inserts tracks right after the current one, in this order.
+    pub fn play_next(&mut self, tracks: impl IntoIterator<Item = TrackId>) {
+        let entries = self.entries(tracks);
         let (in_order, in_original) = match self.position {
             Some(i) => {
                 let key = self.order[i].key;
@@ -296,43 +295,47 @@ impl Queue {
             }
             None => (0, 0),
         };
-        self.order.insert(in_order, entry.clone());
-        self.original.insert(in_original, entry);
+        self.order.splice(in_order..in_order, entries.clone());
+        self.original.splice(in_original..in_original, entries);
     }
 
-    /// Adds a track at the end.
-    pub fn enqueue(&mut self, track: TrackId) {
-        let entry = self.entry(track);
-        self.order.push(entry.clone());
-        self.original.push(entry);
+    /// Adds tracks at the end.
+    pub fn enqueue(&mut self, tracks: impl IntoIterator<Item = TrackId>) {
+        let entries = self.entries(tracks);
+        self.order.extend(entries.iter().cloned());
+        self.original.extend(entries);
     }
 
-    /// Removes the entry at `index` in play order.
-    pub fn remove(&mut self, index: usize, repeat: RepeatMode) -> Removed {
-        if index >= self.order.len() {
+    /// Removes the entries at these indexes in play order.
+    pub fn remove(&mut self, indexes: &[usize], repeat: RepeatMode) -> Removed {
+        let indexes: HashSet<usize> = indexes
+            .iter()
+            .copied()
+            .filter(|index| *index < self.order.len())
+            .collect();
+        if indexes.is_empty() {
             return Removed::Nothing;
         }
-        let entry = self.order.remove(index);
-        self.original.retain(|e| e.key != entry.key);
-        match self.position {
-            Some(position) if index < position => {
-                self.position = Some(position - 1);
-                Removed::Other
+        let current = self.position.filter(|position| indexes.contains(position));
+        let last = current.map(|position| self.order[position].track.clone());
+        // If the current entry goes, this is where the next one that is left moves to.
+        self.position = self
+            .position
+            .map(|position| position - indexes.iter().filter(|index| **index < position).count());
+        let keys: HashSet<u64> = indexes.iter().map(|index| self.order[*index].key).collect();
+        self.order.retain(|entry| !keys.contains(&entry.key));
+        self.original.retain(|entry| !keys.contains(&entry.key));
+        let Some(last) = last else {
+            return Removed::Other;
+        };
+        if self.position == Some(self.order.len()) {
+            if self.order.is_empty() || repeat == RepeatMode::Off {
+                self.position = None;
+            } else {
+                self.start_cycle(&last);
             }
-            Some(position) if index == position => {
-                if self.order.is_empty() {
-                    self.position = None;
-                } else if position == self.order.len() {
-                    if repeat == RepeatMode::Off {
-                        self.position = None;
-                    } else {
-                        self.start_cycle(&entry.track);
-                    }
-                }
-                Removed::Current
-            }
-            _ => Removed::Other,
         }
+        Removed::Current
     }
 
     /// Goes back to the start, in a new random order when shuffling. `last` has just played, so
@@ -364,6 +367,10 @@ impl Queue {
         self.order.iter().position(|entry| entry.key == key)
     }
 
+    fn entries(&mut self, tracks: impl IntoIterator<Item = TrackId>) -> Vec<Entry> {
+        tracks.into_iter().map(|track| self.entry(track)).collect()
+    }
+
     fn entry(&mut self, track: TrackId) -> Entry {
         self.next_key += 1;
         Entry {
@@ -377,7 +384,6 @@ impl Queue {
 mod tests {
     use super::*;
     use rand::SeedableRng;
-    use std::collections::HashSet;
     use std::path::Path;
 
     fn id(n: usize) -> TrackId {
@@ -426,7 +432,7 @@ mod tests {
         assert!(!q.advance(RepeatMode::All, true));
         assert!(!q.previous(RepeatMode::All));
         assert!(!q.jump(0));
-        assert_eq!(q.remove(0, RepeatMode::All), Removed::Nothing);
+        assert_eq!(q.remove(&[0], RepeatMode::All), Removed::Nothing);
         q.set_shuffle(false);
         assert_eq!(q.current(), None);
     }
@@ -639,17 +645,56 @@ mod tests {
     }
 
     #[test]
+    fn several_tracks_are_added_in_order() {
+        let mut q = queue(3, false, Some(1), 0);
+        q.play_next(ids(&[7, 8, 9]));
+        q.enqueue(ids(&[5, 6]));
+        assert_eq!(listing(&q), ids(&[0, 1, 7, 8, 9, 2, 5, 6]));
+        let mut q = queue(0, false, None, 0);
+        q.play_next(ids(&[1, 2]));
+        assert_eq!(listing(&q), ids(&[1, 2]));
+    }
+
+    #[test]
+    fn several_entries_are_removed_at_once() {
+        let mut q = queue(6, false, Some(3), 0);
+        assert_eq!(q.remove(&[4, 0, 0, 99], RepeatMode::Off), Removed::Other);
+        assert_eq!((listing(&q), current(&q)), (ids(&[1, 2, 3, 5]), id(3)));
+        // On with the next one that is left.
+        let mut q = queue(6, false, Some(2), 0);
+        assert_eq!(q.remove(&[3, 0, 2], RepeatMode::Off), Removed::Current);
+        assert_eq!((listing(&q), current(&q)), (ids(&[1, 4, 5]), id(4)));
+        // None is left after it.
+        assert_eq!(q.remove(&[1, 2], RepeatMode::All), Removed::Current);
+        assert_eq!(current(&q), id(1));
+        assert_eq!(q.remove(&[0], RepeatMode::All), Removed::Current);
+        assert!(q.is_empty() && q.current().is_none());
+        assert_eq!(q.remove(&[], RepeatMode::All), Removed::Nothing);
+        let mut q = queue(3, false, Some(1), 0);
+        assert_eq!(q.remove(&[1, 2], RepeatMode::Off), Removed::Current);
+        assert_eq!((listing(&q), q.current()), (ids(&[0]), None));
+        // Shuffled, they also leave the order they were queued in.
+        let mut q = queue(6, true, Some(2), 0);
+        let left: Vec<_> = listing(&q).drain(3..).collect();
+        assert_eq!(q.remove(&[1, 0, 2], RepeatMode::Off), Removed::Current);
+        assert_eq!((listing(&q), current(&q)), (left.clone(), left[0].clone()));
+        q.set_shuffle(false);
+        assert_eq!(q.len(), 3);
+        assert!(listing(&q).is_sorted());
+    }
+
+    #[test]
     fn play_next_and_enqueue() {
         let mut q = queue(3, false, Some(1), 0);
-        q.play_next(id(9));
-        q.enqueue(id(0));
+        q.play_next([id(9)]);
+        q.enqueue([id(0)]);
         assert_eq!(listing(&q), ids(&[0, 1, 9, 2, 0]));
         assert_eq!(current(&q), id(1));
 
         for seed in 0..20 {
             let mut q = queue(5, true, Some(3), seed);
-            q.play_next(id(9));
-            q.enqueue(id(8));
+            q.play_next([id(9)]);
+            q.enqueue([id(8)]);
             assert_eq!(listing(&q)[1], id(9));
             assert_eq!(listing(&q)[6], id(8));
             q.set_shuffle(false);
@@ -658,8 +703,8 @@ mod tests {
         }
 
         let mut q = Queue::default();
-        q.play_next(id(1));
-        q.enqueue(id(2));
+        q.play_next([id(1)]);
+        q.enqueue([id(2)]);
         assert_eq!(q.current(), None);
         assert!(q.advance(RepeatMode::Off, true));
         assert_eq!(current(&q), id(1));
@@ -668,16 +713,16 @@ mod tests {
     #[test]
     fn removing_entries() {
         let mut q = queue(4, false, Some(2), 0);
-        assert_eq!(q.remove(0, RepeatMode::Off), Removed::Other);
+        assert_eq!(q.remove(&[0], RepeatMode::Off), Removed::Other);
         assert_eq!((q.position(), current(&q)), (Some(1), id(2)));
-        assert_eq!(q.remove(1, RepeatMode::Off), Removed::Current);
+        assert_eq!(q.remove(&[1], RepeatMode::Off), Removed::Current);
         assert_eq!(current(&q), id(3));
-        assert_eq!(q.remove(9, RepeatMode::Off), Removed::Nothing);
-        assert_eq!(q.remove(1, RepeatMode::Off), Removed::Current);
+        assert_eq!(q.remove(&[9], RepeatMode::Off), Removed::Nothing);
+        assert_eq!(q.remove(&[1], RepeatMode::Off), Removed::Current);
         assert_eq!((q.current(), q.len()), (None, 1));
 
         let mut q = queue(3, false, Some(2), 0);
-        assert_eq!(q.remove(2, RepeatMode::All), Removed::Current);
+        assert_eq!(q.remove(&[2], RepeatMode::All), Removed::Current);
         assert_eq!(current(&q), id(0));
     }
 
@@ -688,7 +733,7 @@ mod tests {
             q.advance(RepeatMode::Off, true);
             let removed = current(&q);
             let next = listing(&q)[2].clone();
-            assert_eq!(q.remove(1, RepeatMode::Off), Removed::Current);
+            assert_eq!(q.remove(&[1], RepeatMode::Off), Removed::Current);
             assert_eq!(current(&q), next);
             q.set_shuffle(false);
             assert_eq!(current(&q), next);

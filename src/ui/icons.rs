@@ -6,6 +6,7 @@ use crate::model::{Playback, RepeatMode};
 use cosmic::widget::icon;
 
 pub const ADD: &str = "list-add-symbolic";
+pub const ADD_NEXT: &str = "go-jump-symbolic";
 pub const ALBUM: &str = "media-optical-symbolic";
 pub const ARTIST: &str = "system-users-symbolic";
 pub const DELETE: &str = "edit-delete-symbolic";
@@ -19,6 +20,7 @@ pub const PLAYLIST: &str = "playlist-symbolic";
 pub const PREVIOUS: &str = "media-skip-backward-symbolic";
 pub const QUEUE: &str = "playlist-symbolic";
 pub const REMOVE: &str = "window-close-symbolic";
+pub const REMOVE_SELECTED: &str = "list-remove-symbolic";
 pub const RENAME: &str = "edit-symbolic";
 pub const RESCAN: &str = "view-refresh-symbolic";
 pub const SEARCH: &str = "system-search-symbolic";

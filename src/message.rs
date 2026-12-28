@@ -9,6 +9,7 @@ use crate::import;
 use crate::lyrics::Lyrics;
 use crate::model::{ContextPage, Page, PlaylistId, SortKey, Track, TrackId};
 use crate::player::PlayerEvent;
+use cosmic::iced::keyboard::Modifiers;
 use cosmic::widget::ToastId;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -66,6 +67,21 @@ pub enum Message {
     /// These rows of `State::up_next` are in view.
     UpNextScrolled(Range<usize>),
 
+    // Selecting, by index into `State::rows`
+    /// Select a row, or no longer.
+    SelectRow(usize),
+    /// Select the rows from the last clicked one to this, and whether to keep the others selected.
+    SelectTo(usize, bool),
+    SelectAll,
+    ClearSelection,
+    PlaySelectedNext,
+    EnqueueSelected,
+    AddSelectedToPlaylist(PlaylistId),
+    /// Ask for the name of a new playlist to add the selected tracks to.
+    NewPlaylistFromSelected,
+    /// Take the selected rows out of the queue or the open playlist.
+    RemoveSelected,
+
     // Lyrics
     ToggleLyrics,
     /// Look for them again.
@@ -97,6 +113,10 @@ pub enum Message {
     PlaylistsImported(Result<Vec<import::Outcome>, String>),
 
     // Window
+    /// The modifier keys that are held now.
+    ModifiersChanged(Modifiers),
+    /// The left mouse button was pressed, or released.
+    ButtonHeld(bool),
     ToggleContext(ContextPage),
     LaunchUrl(String),
     CloseToast(ToastId),

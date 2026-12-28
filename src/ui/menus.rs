@@ -3,10 +3,11 @@
 //! Menus. Built from `menu::Tree` directly, because `menu::items` needs `Copy` actions and ours
 //! carry track paths.
 
+use super::virtual_list::MenuKind;
 use super::{ellipsized, icons, with_tooltip};
 use crate::fl;
 use crate::message::Message;
-use crate::model::{ContextPage, Page, Row, ScanStatus, SortKey, State};
+use crate::model::{ContextPage, Page, PlaylistId, ScanStatus, SortKey, State};
 use cosmic::iced::Length;
 use cosmic::widget::menu::{self, Tree};
 use cosmic::widget::{self, RcElementWrapper, nav_bar};
@@ -164,24 +165,80 @@ fn sort(state: &State) -> Vec<Tree<Message>> {
     ]
 }
 
-/// The menu of one track row.
-pub fn row(state: &State, row: &Row) -> Vec<Tree<Message>> {
+/// Playlists to add tracks to.
+fn playlists(
+    state: &State,
+    create: Message,
+    add: impl Fn(PlaylistId) -> Message,
+) -> Vec<Tree<Message>> {
+    let mut items = vec![item(fl!("new-playlist"), Some(create))];
+    if !state.playlists.is_empty() {
+        items.push(divider());
+    }
+    let playlists = state.playlists.iter();
+    items.extend(playlists.map(|playlist| item(playlist.name.clone(), Some(add(playlist.id)))));
+    items
+}
+
+pub fn playlists_for_selection(state: &State) -> Vec<Tree<Message>> {
+    playlists(
+        state,
+        Message::NewPlaylistFromSelected,
+        Message::AddSelectedToPlaylist,
+    )
+}
+
+/// Which menu the row at this index has.
+pub fn row_kind(state: &State, index: usize) -> MenuKind {
+    let selection = state.selection.len() > 1 && state.selection.contains(index);
+    MenuKind {
+        selection,
+        playable: if selection {
+            state.selected_rows().any(|row| row.available)
+        } else {
+            state.rows[index].available
+        },
+        playlists: state.playlists.len(),
+    }
+}
+
+/// The menu of the rows that are selected.
+fn selection(state: &State, playable: bool) -> Vec<Tree<Message>> {
+    let mut items = Vec::new();
+    if playable {
+        items.extend([
+            item(fl!("play-next"), Some(Message::PlaySelectedNext)),
+            item(fl!("add-to-queue"), Some(Message::EnqueueSelected)),
+            folder(fl!("add-to-playlist"), playlists_for_selection(state)),
+        ]);
+    }
+    if matches!(state.page, Page::Queue | Page::Playlist(_)) {
+        if !items.is_empty() {
+            items.push(divider());
+        }
+        items.push(item(
+            fl!("remove-from-playlist"),
+            Some(Message::RemoveSelected),
+        ));
+    }
+    items
+}
+
+/// The menu of the row at this index. It acts on all selected rows if this is one of several.
+pub fn row(state: &State, index: usize) -> Vec<Tree<Message>> {
+    let kind = row_kind(state, index);
+    if kind.selection {
+        return selection(state, kind.playable);
+    }
+    let row = &state.rows[index];
     let id = &row.track.id;
     let mut items = Vec::new();
-    if row.available {
-        let mut playlists = vec![item(
-            fl!("new-playlist"),
-            Some(Message::NewPlaylistDialog(vec![id.clone()])),
-        )];
-        if !state.playlists.is_empty() {
-            playlists.push(divider());
-        }
-        playlists.extend(state.playlists.iter().map(|playlist| {
-            item(
-                playlist.name.clone(),
-                Some(Message::AddToPlaylist(playlist.id, id.clone())),
-            )
-        }));
+    if kind.playable {
+        let playlists = playlists(
+            state,
+            Message::NewPlaylistDialog(vec![id.clone()]),
+            |playlist| Message::AddToPlaylist(playlist, id.clone()),
+        );
         items.extend([
             item(fl!("play-next"), Some(Message::PlayNext(id.clone()))),
             item(fl!("add-to-queue"), Some(Message::Enqueue(id.clone()))),

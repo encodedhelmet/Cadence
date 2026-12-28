@@ -329,8 +329,8 @@ impl App {
         self.next(false)
     }
 
-    pub(super) fn remove_from_queue(&mut self, index: usize) -> Task<Message> {
-        match self.queue.remove(index, self.state.playback.repeat) {
+    pub(super) fn remove_from_queue(&mut self, indexes: &[usize]) -> Task<Message> {
+        match self.queue.remove(indexes, self.state.playback.repeat) {
             Removed::Nothing => Task::none(),
             Removed::Other => {
                 self.queue_changed();
@@ -348,13 +348,17 @@ impl App {
 
     pub(super) fn add_to_queue(
         &mut self,
-        id: TrackId,
-        add: fn(&mut Queue, TrackId),
+        tracks: Vec<TrackId>,
+        add: fn(&mut Queue, Vec<TrackId>),
     ) -> Task<Message> {
-        let title = self.track(&id).display_title();
-        add(&mut self.queue, id);
+        let text = match tracks.as_slice() {
+            [] => return Task::none(),
+            [track] => fl!("toast-queued", title = self.track(track).display_title()),
+            _ => fl!("toast-queued-count", count = tracks.len()),
+        };
+        add(&mut self.queue, tracks);
         self.queue_changed();
-        self.toast(fl!("toast-queued", title = title))
+        self.toast(text)
     }
 
     pub(super) fn set_shuffle(&mut self, shuffle: bool) {
