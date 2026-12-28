@@ -168,13 +168,6 @@ jobs:
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32
       - run: nix flake check --print-build-logs
       - run: nix build --print-build-logs
-      - name: Export the closure
-        run: nix-store --export $(nix-store -qR ./result) | zstd -T0 -o cadence.nar.zst
-      - uses: actions/upload-artifact@v7
-        with:
-          name: cadence-nix
-          path: cadence.nar.zst
-          if-no-files-found: error
 
   release:
     name: Release
@@ -202,7 +195,7 @@ jobs:
         run: |
           mkdir release
           find artifacts -type f \( -name '*.flatpak' -o -name '*.rpm' -o -name '*.deb' \
-            -o -name '*.pkg.tar.zst' -o -name '*.nar.zst' \) \
+            -o -name '*.pkg.tar.zst' \) \
             -exec mv -t release {} +
           (cd release && sha256sum -- * > SHA256SUMS)
           gh release create "$TAG" release/* --verify-tag --title "Cadence ${TAG#v}" --generate-notes
