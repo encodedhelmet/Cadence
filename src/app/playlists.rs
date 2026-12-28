@@ -39,6 +39,37 @@ impl App {
         }
     }
 
+    /// Moves tracks that were dragged. If they were the selected ones, they stay selected.
+    pub(super) fn move_tracks(
+        &mut self,
+        id: PlaylistId,
+        positions: &[usize],
+        gap: usize,
+    ) -> Task<Message> {
+        let selected = self.state.page == Page::Playlist(id)
+            && self
+                .state
+                .selected_rows()
+                .map(|row| row.position)
+                .eq(positions.iter().copied());
+        let mut moved = false;
+        let saved = self.edit_playlists(|all| {
+            moved = playlists::move_tracks(all, id, positions, gap);
+            moved
+        });
+        if moved && selected {
+            let len = self.state.playlist(id).map_or(0, |p| p.tracks.len());
+            let gap = gap.min(len);
+            let start = gap - positions.iter().filter(|p| **p < gap).count();
+            let places = start..start + positions.len();
+            let rows = self.state.rows.iter().enumerate();
+            let rows = rows.filter(|(_, row)| places.contains(&row.position));
+            let rows = rows.map(|(index, _)| index).collect();
+            self.state.selection.set(rows);
+        }
+        saved
+    }
+
     pub(super) fn confirm_dialog(&mut self) -> Task<Message> {
         match self.state.dialog.take() {
             Some(Dialog::NewPlaylist(name, tracks)) => {

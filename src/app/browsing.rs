@@ -6,9 +6,10 @@ use super::App;
 use crate::library::{self, Index, Query};
 use crate::library_cache::Cache;
 use crate::message::Message;
-use crate::model::{Page, Row, ScanStatus, SortKey, Track, TrackId};
+use crate::model::{Page, Row, ScanStatus, SortKey, TRACK_LIST, Track, TrackId};
 use crate::{fl, ui};
 use cosmic::app::Task;
+use cosmic::iced::widget::{operation::scroll_by, scrollable};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -109,11 +110,16 @@ impl App {
             _ => (self.config.sort, self.config.sort_descending),
         };
         self.state.page = page;
-        self.state.selection.clear();
+        self.state.rows_changed();
         self.uncover_page();
         self.close_search();
         self.refresh();
         self.activate_nav();
+    }
+
+    pub(super) fn scroll_tracks(&self, pixels: f32) -> Task<Message> {
+        let offset = scrollable::AbsoluteOffset { x: 0.0, y: pixels };
+        scroll_by(TRACK_LIST, offset)
     }
 
     /// Closes whatever is shown in place of the page.
@@ -177,7 +183,7 @@ impl App {
         let same = |(a, b): (&Row, &Row)| a.position == b.position && a.track.id == b.track.id;
         let old = &self.state.rows;
         if rows.len() != old.len() || !rows.iter().zip(old).all(same) {
-            self.state.selection.clear();
+            self.state.rows_changed();
         }
         self.state.rows = rows;
     }
@@ -221,7 +227,7 @@ impl App {
 
     pub(super) fn close_search(&mut self) {
         if !self.state.search.is_empty() {
-            self.state.selection.clear();
+            self.state.rows_changed();
         }
         self.state.search.clear();
         self.state.search_active = false;
