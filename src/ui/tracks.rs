@@ -2,6 +2,7 @@
 
 //! Every page that lists tracks: Songs, Queue, a playlist, an album and an artist.
 
+use super::reorder::Reorder;
 use super::virtual_list::VirtualList;
 use super::{
     artwork, ellipsized, format, icon_button, icons, menus, page_padding, placeholder, row_class,
@@ -9,7 +10,7 @@ use super::{
 };
 use crate::fl;
 use crate::message::Message;
-use crate::model::{Page, PlayStatus, Row, SortKey, State};
+use crate::model::{Page, PlayStatus, Row, SortKey, State, TRACK_LIST};
 use cosmic::iced::keyboard::Modifiers;
 use cosmic::iced::widget::text::Style as TextStyle;
 use cosmic::iced::{Alignment, Length, Size};
@@ -89,15 +90,15 @@ fn page(state: &State, size: Size) -> Element<'_, Message> {
         })
         .menu_kind(|index| menus::row_kind(state, index))
         .on_scroll(Message::Scrolled);
+        let list = match reorder(state) {
+            Some(reorder) => list.reorder(reorder),
+            None => list,
+        };
         widget::column::with_capacity(2)
             .push_maybe((columns != Columns::Stacked).then(|| column_headings(state, columns)))
             .push(
                 widget::scrollable(widget::container(list).padding(scroll_gutter()))
-                    // A new id for each page and search, so that both start at the top.
-                    .id(widget::Id::new(format!(
-                        "tracks {:?} {}",
-                        state.page, state.search
-                    )))
+                    .id(widget::Id::new(TRACK_LIST))
                     .height(Length::Fill),
             )
             .spacing(spacing.space_xxxs)
@@ -116,6 +117,37 @@ fn page(state: &State, size: Size) -> Element<'_, Message> {
         })
         .padding(page_padding())
         .into()
+}
+
+/// How rows are dragged into another order, on pages where that is possible.
+fn reorder(state: &State) -> Option<Reorder<'_, Message>> {
+    let Page::Playlist(id) = state.page else {
+        return None;
+    };
+    // Neighbours are hidden while searching, so nobody could tell where a track goes.
+    if !state.search.is_empty() {
+        return None;
+    }
+    let selection = &state.selection;
+    Some(Reorder {
+        revision: state.rows_revision,
+        // Other clicks select.
+        enabled: state.modifiers.is_empty(),
+        end: MENU_WIDTH + f32::from(theme::spacing().space_xxs),
+        moves: Box::new(|dragged, row| {
+            row == dragged || (selection.contains(dragged) && selection.contains(row))
+        }),
+        on_drop: Box::new(move |dragged, gap| {
+            let position = |row: &Row| row.position;
+            let positions = if selection.contains(dragged) {
+                state.selected_rows().map(position).collect()
+            } else {
+                state.rows.get(dragged).map(position).into_iter().collect()
+            };
+            Message::MoveTracks(id, positions, gap)
+        }),
+        on_edge: Message::ScrollTracks,
+    })
 }
 
 /// Title, summary and actions of the page. `None` when a placeholder says it all.

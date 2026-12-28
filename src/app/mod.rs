@@ -375,13 +375,14 @@ impl App {
             Message::Search(text) => {
                 self.uncover_page();
                 self.state.search = text;
-                self.state.selection.clear();
+                self.state.rows_changed();
                 self.refresh();
             }
             Message::Sort(key) => return self.sort(key),
             Message::Rescan => return self.rescan(true),
             Message::OpenFolder(dir) => return self.open_folder(dir),
             Message::Scrolled(rows) => self.in_view = rows,
+            Message::ScrollTracks(pixels) => return self.scroll_tracks(pixels),
             Message::UpNextScrolled(rows) => self.up_next_in_view = rows,
 
             // Selecting
@@ -458,6 +459,9 @@ impl App {
             Message::MoveInPlaylist(id, position, offset) => {
                 return self
                     .edit_playlists(|all| crate::playlists::shift(all, id, position, offset));
+            }
+            Message::MoveTracks(id, positions, gap) => {
+                return self.move_tracks(id, &positions, gap);
             }
             Message::ShiftPlaylist(id, offset) => {
                 return self

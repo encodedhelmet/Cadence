@@ -10,6 +10,7 @@
 //! one: they mix up window and content coordinates, and so do not open, or open in the wrong
 //! place. Rows therefore get their events and overlays in window coordinates.
 
+use super::reorder::{Drag, Outcome, Place, Reorder};
 use cosmic::iced::advanced::layout::{Limits, Node};
 use cosmic::iced::advanced::widget::{Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, overlay, renderer};
@@ -39,6 +40,7 @@ pub struct VirtualList<'a, Message> {
     build: Box<dyn Fn(usize) -> Element<'a, Message> + 'a>,
     menu_kind: Option<Box<dyn Fn(usize) -> MenuKind + 'a>>,
     on_scroll: Option<fn(Range<usize>) -> Message>,
+    reorder: Option<Reorder<'a, Message>>,
     /// The built rows, for the range held in `State`.
     rows: Vec<Element<'a, Message>>,
 }
@@ -53,6 +55,9 @@ struct State {
     menu_kinds: Vec<MenuKind>,
     /// Whether the menu of a row was open when the overlays last had their turn.
     menu_open: Cell<bool>,
+    /// Where the pointer last moved to in the window, unless something above the list took it.
+    pointer: Option<Point>,
+    drag: Drag,
 }
 
 impl State {
@@ -104,6 +109,7 @@ impl<'a, Message> VirtualList<'a, Message> {
             build: Box::new(build),
             menu_kind: None,
             on_scroll: None,
+            reorder: None,
             rows: Vec::new(),
         }
     }
@@ -119,6 +125,80 @@ impl<'a, Message> VirtualList<'a, Message> {
     pub fn on_scroll(mut self, on_scroll: fn(Range<usize>) -> Message) -> Self {
         self.on_scroll = Some(on_scroll);
         self
+    }
+
+    /// Lets the user drag rows into another order.
+    pub fn reorder(mut self, reorder: Reorder<'a, Message>) -> Self {
+        self.reorder = Some(reorder);
+        self
+    }
+
+    fn place(&self, list: Rectangle, visible: Rectangle) -> Place {
+        Place {
+            list,
+            visible,
+            row_height: self.row_height,
+            len: self.len,
+        }
+    }
+
+    /// Shows an event to the drag before the rows get it. `cursor` is in window coordinates.
+    fn drag(
+        &self,
+        state: &mut State,
+        event: &Event,
+        place: &Place,
+        cursor: mouse::Cursor,
+        shell: &mut Shell<'_, Message>,
+    ) -> Outcome<Message> {
+        let Some(reorder) = &self.reorder else {
+            return Outcome::Pass;
+        };
+        if let Event::Mouse(mouse::Event::CursorMoved { position }) = event {
+            state.pointer = Some(*position);
+        }
+        if state.menu_open.get() || matches!(cursor, mouse::Cursor::Unavailable) {
+            state.pointer = None;
+        }
+        match event {
+            Event::Mouse(event) => {
+                // Its menu opened while the row was pressed.
+                if state.menu_open.get() {
+                    state.drag = Drag::None;
+                }
+                // Several events may arrive at once. The cursor is where the last of them left it,
+                // which is not where a button was pressed before that.
+                let pressed = match cursor {
+                    mouse::Cursor::Available(position) => Some(position),
+                    // Something is above the list, unless this is just outside of it.
+                    mouse::Cursor::Levitating(position) => {
+                        (!place.visible.contains(position)).then_some(position)
+                    }
+                    mouse::Cursor::Unavailable => None,
+                };
+                let pressed = pressed.map(|cursor| state.pointer.unwrap_or(cursor));
+                state.drag.mouse(event, pressed, place, reorder)
+            }
+            // Nothing tells when the button is released after this.
+            Event::Window(window::Event::Unfocused) => {
+                if state.drag.is_dragging() {
+                    shell.request_redraw();
+                }
+                state.drag = Drag::None;
+                Outcome::Pass
+            }
+            Event::Window(window::Event::RedrawRequested(now)) => {
+                if let Some(pixels) = state.drag.frame(*now, place) {
+                    if pixels != 0.0 {
+                        shell.publish((reorder.on_edge)(pixels));
+                    }
+                    shell.request_redraw();
+                }
+                Outcome::Pass
+            }
+            _ if is_escape(event) && state.drag.escape() => Outcome::Take(None),
+            _ => Outcome::Pass,
+        }
     }
 
     /// The rows to build so that `viewport` is covered, given the top of the list.
@@ -175,7 +255,9 @@ impl<Message> Widget<Message, Theme, Renderer> for VirtualList<'_, Message> {
     }
 
     fn diff(&mut self, tree: &mut Tree) {
-        let Range { start, end } = tree.state.downcast_ref::<State>().range;
+        let state = tree.state.downcast_mut::<State>();
+        state.drag.check(self.reorder.as_ref());
+        let Range { start, end } = state.range;
         let start = start.min(self.len);
         self.rebuild(tree, start..end.clamp(start, self.len));
     }
@@ -214,6 +296,27 @@ impl<Message> Widget<Message, Theme, Renderer> for VirtualList<'_, Message> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        let scrolled = layout.virtual_offset();
+        let window_cursor = cursor_in_window(cursor, scrolled);
+        let place = self.place(layout.bounds() - scrolled, *viewport - scrolled);
+        let state = tree.state.downcast_mut::<State>();
+        let mut event = event;
+        match self.drag(state, event, &place, window_cursor, shell) {
+            Outcome::Pass => (),
+            Outcome::Begin => {
+                // With this, a button no longer waits for its release.
+                event = &Event::Mouse(mouse::Event::CursorLeft);
+                shell.request_redraw();
+            }
+            Outcome::Take(message) => {
+                if let Some(message) = message {
+                    shell.publish(message);
+                }
+                shell.capture_event();
+                shell.request_redraw();
+                return;
+            }
+        }
         if let Event::Window(window::Event::RedrawRequested(_)) = event {
             let range = self.range_in(layout.bounds().y, viewport);
             if range != tree.state.downcast_ref::<State>().range {
@@ -227,8 +330,7 @@ impl<Message> Widget<Message, Theme, Renderer> for VirtualList<'_, Message> {
                 return;
             }
         }
-        let scrolled = layout.virtual_offset();
-        let cursor = cursor_in_window(cursor, scrolled);
+        let cursor = window_cursor;
         let viewport = *viewport - scrolled;
         let state = tree.state.downcast_ref::<State>();
         for ((row, tree), layout) in self
@@ -269,6 +371,11 @@ impl<Message> Widget<Message, Theme, Renderer> for VirtualList<'_, Message> {
                     .draw(tree, renderer, theme, style, layout, cursor, viewport);
             }
         }
+        if let Some(reorder) = &self.reorder {
+            let place = self.place(layout.bounds(), *viewport);
+            let rows = state.range.clone();
+            state.drag.draw(renderer, theme, &place, rows, reorder);
+        }
     }
 
     fn mouse_interaction(
@@ -280,6 +387,9 @@ impl<Message> Widget<Message, Theme, Renderer> for VirtualList<'_, Message> {
         renderer: &Renderer,
     ) -> mouse::Interaction {
         let state = tree.state.downcast_ref::<State>();
+        if state.drag.is_dragging() {
+            return mouse::Interaction::Grabbing;
+        }
         self.rows
             .iter()
             .zip(&tree.children)

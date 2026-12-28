@@ -17,6 +17,10 @@ use std::time::Duration;
 pub const SEARCH_INPUT: &str = "search-input";
 pub const DIALOG_INPUT: &str = "dialog-input";
 
+/// Widget ID of what scrolls the tracks of a page. It is the same for all pages, as libcosmic keeps
+/// the first ID that it saw in a place, and would not find another.
+pub const TRACK_LIST: &str = "tracks";
+
 /// A track is identified by its absolute path.
 pub type TrackId = Arc<Path>;
 pub type PlaylistId = u64;
@@ -242,7 +246,7 @@ pub enum LyricsStatus {
 }
 
 /// The rows that the user selected, as indexes into `State::rows`. It does not know how many rows
-/// there are, so whoever changes the rows has to clear it.
+/// there are, so whoever changes the rows has to clear it: see `State::rows_changed`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Selection {
     rows: BTreeSet<usize>,
@@ -272,6 +276,12 @@ impl Selection {
     /// Selects as many rows as there are.
     pub fn all(&mut self, len: usize) {
         self.rows = (0..len).collect();
+    }
+
+    /// Selects exactly these rows. A range starts at the first.
+    pub fn set(&mut self, rows: BTreeSet<usize>) {
+        self.anchor = rows.first().copied();
+        self.rows = rows;
     }
 
     /// Makes a range start at this row, without selecting it.
@@ -312,6 +322,8 @@ pub struct State {
     pub page: Page,
     /// Tracks of the current page, filtered by `search` and sorted. Empty on Albums and Artists.
     pub rows: Vec<Row>,
+    /// Another number whenever `rows` are others, so that no drag goes on with them.
+    pub rows_revision: u64,
     /// Which of the rows are selected. Cleared when they change.
     pub selection: Selection,
     /// The modifier keys that a click counts with: those held now or, while the left mouse button
@@ -353,6 +365,12 @@ impl State {
                 Page::Albums | Page::Artists => !self.library.is_empty(),
                 _ => self.rows.iter().any(|row| row.available),
             }
+    }
+
+    /// To be called when the rows change, or what they are about.
+    pub fn rows_changed(&mut self) {
+        self.selection.clear();
+        self.rows_revision += 1;
     }
 
     /// The selected rows, in the order they are listed.

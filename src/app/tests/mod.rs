@@ -3,6 +3,7 @@
 //! Tests that send messages to a real `App` with a silent player.
 
 mod browsing;
+mod dragging;
 mod instance;
 mod lyrics;
 mod playback;

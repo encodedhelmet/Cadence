@@ -17,6 +17,7 @@ mod menus;
 mod motion;
 mod now_playing;
 mod placeholder;
+mod reorder;
 mod seek_steps;
 mod selection_bar;
 mod settings;

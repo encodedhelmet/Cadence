@@ -37,6 +37,75 @@ fn playlists_are_edited_and_kept() {
 }
 
 #[test]
+fn dragged_tracks_are_moved_and_stay_selected() {
+    let mut f = Fixture::new("abcde");
+    let tracks = ["a", "b", "gone", "c", "a", "d"].map(|name| f.id(name));
+    f.send(Message::NewPlaylistDialog(tracks.to_vec()));
+    f.send(Message::DialogText("Mix".into()));
+    f.send(Message::DialogConfirm);
+    let id = f.app.state.playlists[0].id;
+    f.send(Message::Open(Page::Playlist(id)));
+    let selected = |f: &Fixture| f.app.state.selection.iter().collect::<Vec<_>>();
+    f.send(Message::PlayRow(1));
+    let generation = f.player().generation();
+
+    // One that is not selected. The rows change, so others are no longer selected.
+    f.send(Message::SelectRow(0));
+    f.send(Message::MoveTracks(id, vec![2], 6));
+    assert_eq!(f.rows(), "abcadgone");
+    assert!(f.app.state.selection.is_empty());
+
+    // All that are selected, to either end and between others.
+    for index in [0, 2, 5] {
+        f.send(Message::SelectRow(index));
+    }
+    for (gap, rows, places) in [
+        (4, "baacgoned", [2, 3, 4]),
+        (0, "acgonebad", [0, 1, 2]),
+        (6, "badacgone", [3, 4, 5]),
+    ] {
+        let positions = selected(&f);
+        f.send(Message::MoveTracks(id, positions, gap));
+        assert_eq!((f.rows(), selected(&f)), (rows.into(), places.into()));
+        let again = Fixture::start(f.dir.path());
+        assert_eq!(again.state.playlists, f.app.state.playlists);
+    }
+    // Ranges go on from there.
+    f.send(Message::SelectTo(4, false));
+    assert_eq!(selected(&f), [3, 4]);
+    assert_eq!(f.current(), "b");
+    assert_eq!(f.player().generation(), generation, "it plays on");
+}
+
+#[test]
+fn dragging_tracks_to_where_they_are_saves_nothing() {
+    let mut f = Fixture::new("abc");
+    let tracks = ["a", "b", "c"].map(|name| f.id(name));
+    f.send(Message::NewPlaylistDialog(tracks.to_vec()));
+    f.send(Message::DialogText("Mix".into()));
+    f.send(Message::DialogConfirm);
+    let id = f.app.state.playlists[0].id;
+    f.send(Message::Open(Page::Playlist(id)));
+    f.send(Message::SelectRow(1));
+    let file = f.dir.path().join("playlists.json");
+    fs::remove_file(&file).unwrap();
+    for (positions, gap) in [
+        (vec![1], 1),
+        (vec![1], 2),
+        (vec![0], 1),
+        // Out of date.
+        (vec![3, 9], 0),
+        (Vec::new(), 0),
+    ] {
+        f.send(Message::MoveTracks(id, positions, gap));
+        f.send(Message::MoveTracks(id + 1, vec![0], 3));
+        assert_eq!(f.rows(), "abc");
+        assert!(f.app.state.selection.contains(1));
+        assert!(!file.exists());
+    }
+}
+
+#[test]
 fn sidebar_ends_with_a_button_for_new_playlists() {
     let mut f = Fixture::new("a");
     // The entries below the pages, and whether there is a line above them.

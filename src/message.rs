@@ -65,6 +65,8 @@ pub enum Message {
     OpenFolder(PathBuf),
     /// These rows, or albums, are in view.
     Scrolled(Range<usize>),
+    /// Scroll the list of tracks by this many pixels, as something is dragged to its edge.
+    ScrollTracks(f32),
     /// These rows of `State::up_next` are in view.
     UpNextScrolled(Range<usize>),
 
@@ -107,6 +109,9 @@ pub enum Message {
     RemoveFromPlaylist(PlaylistId, usize),
     /// Playlist, `Row::position`, and the offset to move by.
     MoveInPlaylist(PlaylistId, usize, i32),
+    /// Playlist, `Row::position` of the tracks to move, and the space between tracks to move them
+    /// to, where 0 is above the first.
+    MoveTracks(PlaylistId, Vec<usize>, usize),
     /// Move a playlist up or down in the sidebar by this many places.
     ShiftPlaylist(PlaylistId, i32),
     /// An entry of the sidebar was dragged to another place.

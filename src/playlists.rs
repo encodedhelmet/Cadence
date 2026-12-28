@@ -6,7 +6,7 @@ use crate::files::{self, StoredPath};
 use crate::model::{Playlist, PlaylistId, TrackId};
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
@@ -217,6 +217,42 @@ pub fn shift(playlists: &mut [Playlist], id: PlaylistId, position: usize, offset
     true
 }
 
+/// Moves the tracks at these positions, kept in their order, to one of the spaces between tracks,
+/// where 0 is above the first.
+pub fn move_tracks(
+    playlists: &mut [Playlist],
+    id: PlaylistId,
+    positions: &[usize],
+    gap: usize,
+) -> bool {
+    let Some(playlist) = find(playlists, id) else {
+        return false;
+    };
+    let len = playlist.tracks.len();
+    let gap = gap.min(len);
+    let positions: BTreeSet<usize> = positions.iter().copied().filter(|p| *p < len).collect();
+    let (Some(first), Some(last)) = (positions.first(), positions.last()) else {
+        return false;
+    };
+    let together = last - first + 1 == positions.len();
+    if together && (*first..=last + 1).contains(&gap) {
+        return false;
+    }
+    let mut moved = Vec::with_capacity(positions.len());
+    let mut others = Vec::with_capacity(len);
+    for (position, track) in playlist.tracks.drain(..).enumerate() {
+        if positions.contains(&position) {
+            moved.push(track);
+        } else {
+            others.push(track);
+        }
+    }
+    let target = gap - positions.range(..gap).count();
+    others.splice(target..target, moved);
+    playlist.tracks = others;
+    true
+}
+
 /// Moves a playlist to one of the spaces between playlists, where 0 is above the first.
 pub fn move_to(playlists: &mut [Playlist], id: PlaylistId, gap: usize) -> bool {
     let Some(from) = playlists.iter().position(|p| p.id == id) else {
@@ -259,6 +295,60 @@ mod tests {
         let tracks = ["/a", "/b", "/a", "/c"].map(PathBuf::from).to_vec();
         create(&mut playlists, "  Mix ", tracks);
         playlists
+    }
+
+    #[test]
+    fn tracks_are_moved_together() {
+        // The positions, the gap, and what "abcdef" becomes if it changes.
+        for (positions, gap, expected) in [
+            (&[1][..], 0, Some("bacdef")),
+            (&[1], 1, None),
+            (&[1], 2, None),
+            (&[1], 3, Some("acbdef")),
+            (&[0], 6, Some("bcdefa")),
+            (&[5], 0, Some("fabcde")),
+            (&[5], 6, None),
+            // Next to each other, with the gap at either end or inside.
+            (&[1, 2], 1, None),
+            (&[1, 2], 2, None),
+            (&[1, 2], 3, None),
+            (&[1, 2], 5, Some("adebcf")),
+            // Apart, with the gap before, between and after them. They stay in order.
+            (&[1, 3, 5], 0, Some("bdface")),
+            (&[1, 3], 1, Some("abdcef")),
+            (&[1, 3], 2, Some("abdcef")),
+            (&[1, 3], 3, Some("acbdef")),
+            (&[5, 1, 3, 1], 4, Some("acbdfe")),
+            (&[0, 5], 6, Some("bcdeaf")),
+            (&[0, 1, 2, 3, 4, 5], 3, None),
+            // Out of date.
+            (&[], 3, None),
+            (&[6, 99, usize::MAX], 0, None),
+            (&[2, 99], 0, Some("cabdef")),
+            (&[0], usize::MAX, Some("bcdefa")),
+        ] {
+            let mut playlists = Vec::new();
+            let tracks = "abcdef".chars().map(|c| PathBuf::from(c.to_string()));
+            let id = create(&mut playlists, "Mix", tracks.collect()).unwrap();
+            let changed = move_tracks(&mut playlists, id, positions, gap);
+            let tracks = playlists[0].tracks.iter().map(|t| t.to_str().unwrap());
+            let case = format!("{positions:?} to {gap}");
+            assert_eq!(
+                tracks.collect::<String>(),
+                expected.unwrap_or("abcdef"),
+                "{case}"
+            );
+            assert_eq!(changed, expected.is_some(), "{case}");
+            assert!(!move_tracks(&mut playlists, id + 1, &[0], 6), "unknown");
+        }
+        // The same file twice.
+        let mut playlists = sample();
+        let id = playlists[0].id;
+        assert!(move_tracks(&mut playlists, id, &[2], 0));
+        assert_eq!(
+            playlists[0].tracks,
+            ["/a", "/a", "/b", "/c"].map(PathBuf::from)
+        );
     }
 
     #[test]
