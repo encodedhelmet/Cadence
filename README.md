@@ -10,7 +10,7 @@ A music player for the [COSMIC](https://system76.com/cosmic) desktop, written in
 - **Covers:** see them beside songs and albums, taken from the tags or from an image in the same folder.
 - **Playback:** line up tracks in a queue, shuffle them, and repeat one or all. “Up next” shows what is coming, from any page: skip ahead to a track, reshuffle the rest or remove what you do not want.
 - **Lyrics:** read along in time with the music, word by word where the lyrics have times for words. Dots count down long pauses. They come from your files or are looked up online.
-- **Playlists:** create, reorder, import and export them. Cadence reads and writes M3U8, M3U, PLS, XSPF and WPL files, and matches imported tracks to your library.
+- **Playlists:** create, reorder, import and export them, and drag them into order in the sidebar. Cadence reads and writes M3U8, M3U, PLS, XSPF and WPL files, and matches imported tracks to your library.
 - **Selection:** select several tracks to queue them, add them to a playlist or remove them together.
 - **Track details:** see the tags, codec, bitrate, sample rate, file location and more.
 - **Formats:** play FLAC, MP3, Opus, Vorbis, AAC, WAV and others, depending on your GStreamer plugins.
@@ -133,7 +133,7 @@ flatpak override --user --filesystem=/path/to/music:ro com.github.encodedhelmet.
 
 Open Cadence from your app library. It lists the music in your XDG music folder, usually `~/Music`, and in the folders inside it. Each time it starts, it finds the files that were added, changed or deleted, and opens only those that are new or changed. While Cadence is open, press the **Scan for music** button in the header after you add files. That reads every file again.
 
-To create a playlist, choose **New playlist…** in the sidebar. To rename or delete one, right-click it there.
+To create a playlist, choose **New playlist…** in the sidebar. To rename or delete one, right-click it there. To arrange them, drag them up or down, or use **Move up** and **Move down** in the same menu.
 
 To select tracks, hold <kbd>Ctrl</kbd> and click them, or hold <kbd>Shift</kbd> and click to select all from the last clicked track to this one. With both keys, that range is added to the selection. <kbd>Ctrl</kbd>+<kbd>A</kbd> selects the whole list, and <kbd>Escape</kbd> clears the selection. The bar below the list, and the menu of any selected track, act on all of them. A click without these keys plays the track.
 

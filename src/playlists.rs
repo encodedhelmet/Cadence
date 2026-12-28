@@ -217,6 +217,35 @@ pub fn shift(playlists: &mut [Playlist], id: PlaylistId, position: usize, offset
     true
 }
 
+/// Moves a playlist to one of the spaces between playlists, where 0 is above the first.
+pub fn move_to(playlists: &mut [Playlist], id: PlaylistId, gap: usize) -> bool {
+    let Some(from) = playlists.iter().position(|p| p.id == id) else {
+        return false;
+    };
+    let gap = gap.min(playlists.len());
+    if gap > from + 1 {
+        playlists[from..gap].rotate_left(1);
+    } else if gap < from {
+        playlists[gap..=from].rotate_right(1);
+    } else {
+        return false;
+    }
+    true
+}
+
+/// Moves a playlist by `offset` places, stopping at either end.
+pub fn shift_playlist(playlists: &mut [Playlist], id: PlaylistId, offset: i32) -> bool {
+    let Some(from) = playlists.iter().position(|p| p.id == id) else {
+        return false;
+    };
+    let target = from.saturating_add_signed(offset as isize);
+    move_to(
+        playlists,
+        id,
+        target.saturating_add(usize::from(target > from)),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -312,6 +341,44 @@ mod tests {
         assert_eq!(unused_name(&playlists, "Mix"), "Mix (2)");
         create(&mut playlists, "Mix (2)", Vec::new());
         assert_eq!(unused_name(&playlists, "Mix"), "Mix (3)");
+    }
+
+    #[test]
+    fn arranging_playlists() {
+        let arranged = |edit: &dyn Fn(&mut [Playlist]) -> bool| -> (bool, String) {
+            let mut playlists = Vec::new();
+            for name in ["a", "b", "c", "d"] {
+                create(&mut playlists, name, Vec::new());
+            }
+            let changed = edit(&mut playlists);
+            (changed, playlists.iter().map(|p| p.name.as_str()).collect())
+        };
+        let changed = |order: &str| (true, order.to_owned());
+        let same = (false, "abcd".to_owned());
+
+        let to = |id, gap| arranged(&|all| move_to(all, id, gap));
+        assert_eq!(to(3, 0), changed("cabd"));
+        assert_eq!(to(3, 1), changed("acbd"));
+        assert_eq!(to(3, 2), same, "above itself");
+        assert_eq!(to(3, 3), same, "below itself");
+        assert_eq!(to(3, 4), changed("abdc"));
+        assert_eq!(to(1, 4), changed("bcda"));
+        assert_eq!(to(1, usize::MAX), changed("bcda"));
+        assert_eq!(to(1, 0), same);
+        assert_eq!(to(4, 4), same);
+        assert_eq!(to(9, 0), same, "unknown");
+
+        let by = |id, offset| arranged(&|all| shift_playlist(all, id, offset));
+        assert_eq!(by(2, 1), changed("acbd"));
+        assert_eq!(by(2, -1), changed("bacd"));
+        assert_eq!(by(2, 0), same);
+        assert_eq!(by(2, i32::MAX), changed("acdb"));
+        assert_eq!(by(3, i32::MIN), changed("cabd"));
+        assert_eq!(by(1, -1), same);
+        assert_eq!(by(4, 1), same);
+        assert_eq!(by(9, 1), same, "unknown");
+        assert!(!move_to(&mut [], 1, 0));
+        assert!(!shift_playlist(&mut [], 1, 1));
     }
 
     #[test]

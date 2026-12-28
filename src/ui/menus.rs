@@ -301,15 +301,26 @@ pub fn navigation(nav: &nav_bar::Model) -> Vec<Tree<cosmic::Action<Message>>> {
         Tree::with_children(RcElementWrapper::new(button), children)
     };
     let action = |label, message| item(label, Some(cosmic::Action::App(message)));
+    let playlist = |entry| match nav.data(entry) {
+        Some(Page::Playlist(id)) => Some(*id),
+        _ => None,
+    };
+    let first = nav.iter().find_map(playlist);
+    let last = nav.iter().filter_map(playlist).last();
     let menus = nav
         .iter()
         .map(|entry| {
-            let items = match nav.data(entry) {
-                Some(Page::Playlist(id)) => vec![
-                    action(fl!("rename"), Message::RenamePlaylistDialog(*id)),
-                    action(fl!("delete"), Message::DeletePlaylistDialog(*id)),
-                ],
-                _ => Vec::new(),
+            let items = match playlist(entry) {
+                Some(id) => {
+                    let move_by = |offset| cosmic::Action::App(Message::ShiftPlaylist(id, offset));
+                    vec![
+                        item(fl!("move-up"), (first != Some(id)).then(|| move_by(-1))),
+                        item(fl!("move-down"), (last != Some(id)).then(|| move_by(1))),
+                        action(fl!("rename"), Message::RenamePlaylistDialog(id)),
+                        action(fl!("delete"), Message::DeletePlaylistDialog(id)),
+                    ]
+                }
+                None => Vec::new(),
             };
             menu(items)
         })

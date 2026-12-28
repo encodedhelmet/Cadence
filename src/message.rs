@@ -11,6 +11,7 @@ use crate::model::{ContextPage, Page, PlaylistId, SortKey, Track, TrackId};
 use crate::player::PlayerEvent;
 use cosmic::iced::keyboard::Modifiers;
 use cosmic::widget::ToastId;
+use cosmic::widget::segmented_button::ReorderEvent;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -106,6 +107,10 @@ pub enum Message {
     RemoveFromPlaylist(PlaylistId, usize),
     /// Playlist, `Row::position`, and the offset to move by.
     MoveInPlaylist(PlaylistId, usize, i32),
+    /// Move a playlist up or down in the sidebar by this many places.
+    ShiftPlaylist(PlaylistId, i32),
+    /// An entry of the sidebar was dragged to another place.
+    SidebarReordered(ReorderEvent),
     /// The playlist's name, and `None` if the user cancelled.
     PlaylistExported(String, Result<Option<Exported>, String>),
     ImportPlaylists,

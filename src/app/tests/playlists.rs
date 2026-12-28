@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::import;
+use cosmic::widget::segmented_button::{InsertPosition, ReorderEvent};
 
 #[test]
 fn playlists_are_edited_and_kept() {
@@ -157,4 +158,103 @@ fn imported_playlists_are_added() {
     assert_eq!(f.rows(), "agone");
     let again = Fixture::start(f.dir.path());
     assert_eq!(again.state.playlists, f.app.state.playlists);
+}
+
+/// The names of the playlists in the sidebar, which must be those of the state.
+fn sidebar(f: &Fixture) -> String {
+    let nav = &f.app.nav;
+    let playlists = nav
+        .iter()
+        .filter(|entry| matches!(nav.data(*entry), Some(Page::Playlist(_))));
+    let names: String = playlists.filter_map(|entry| nav.text(entry)).collect();
+    let state = f.app.state.playlists.iter();
+    assert_eq!(names, state.map(|p| p.name.as_str()).collect::<String>());
+    names
+}
+
+fn with_playlists(names: &[&str]) -> Fixture {
+    let mut f = Fixture::new("a");
+    for name in names {
+        f.send(Message::NewPlaylistDialog(Vec::new()));
+        f.send(Message::DialogText((*name).into()));
+        f.send(Message::DialogConfirm);
+    }
+    f
+}
+
+fn entry(f: &Fixture, name: &str) -> nav_bar::Id {
+    let nav = &f.app.nav;
+    nav.iter().find(|id| nav.text(*id) == Some(name)).unwrap()
+}
+
+#[test]
+fn arranged_playlists_stay_open_and_are_kept() {
+    let mut f = with_playlists(&["A", "B", "C"]);
+    let id = f.app.state.playlists[1].id;
+    f.send(Message::Open(Page::Playlist(id)));
+    f.send(Message::ShiftPlaylist(id, -1));
+    assert_eq!(sidebar(&f), "BAC");
+    f.send(Message::ShiftPlaylist(id, -1));
+    f.send(Message::ShiftPlaylist(99, 1));
+    assert_eq!(sidebar(&f), "BAC");
+    assert_eq!(f.app.state.page, Page::Playlist(id));
+    assert_eq!(f.app.nav.text(f.app.nav.active()), Some("B"));
+
+    f.send(Message::SidebarReordered(ReorderEvent {
+        dragged: entry(&f, "B"),
+        target: entry(&f, "C"),
+        position: InsertPosition::After,
+    }));
+    assert_eq!(sidebar(&f), "ACB");
+    assert_eq!(f.app.state.page, Page::Playlist(id));
+    assert_eq!(f.app.nav.text(f.app.nav.active()), Some("B"));
+
+    let again = Fixture::start(f.dir.path());
+    assert_eq!(again.state.playlists, f.app.state.playlists);
+}
+
+#[test]
+fn drops_in_the_sidebar() {
+    let (songs, queue, button) = (fl!("songs"), fl!("queue"), fl!("new-playlist"));
+    let dropped = |dragged: &str, target: &str, position| {
+        let mut f = with_playlists(&["A", "B", "C"]);
+        f.send(Message::SidebarReordered(ReorderEvent {
+            dragged: entry(&f, dragged),
+            target: entry(&f, target),
+            position,
+        }));
+        sidebar(&f)
+    };
+    use InsertPosition::{After, Before};
+    assert_eq!(dropped("C", "A", Before), "CAB");
+    assert_eq!(dropped("C", "A", After), "ACB");
+    assert_eq!(dropped("A", "B", Before), "ABC");
+    assert_eq!(dropped("A", "B", After), "BAC");
+    for position in [Before, After] {
+        // Above and below the playlists there is only the start and the end.
+        assert_eq!(dropped("B", &songs, position), "BAC");
+        assert_eq!(dropped("B", &queue, position), "BAC");
+        assert_eq!(dropped("B", &button, position), "ACB");
+        // These stay where they are.
+        assert_eq!(dropped(&songs, "C", position), "ABC");
+        assert_eq!(dropped(&button, "A", position), "ABC");
+    }
+}
+
+#[test]
+fn drops_of_entries_that_are_gone_are_ignored() {
+    let mut f = with_playlists(&["A", "B"]);
+    let (a, b) = (entry(&f, "A"), entry(&f, "B"));
+    f.send(Message::ShiftPlaylist(f.app.state.playlists[0].id, 1));
+    assert_eq!(sidebar(&f), "BA");
+    for (dragged, target) in [(a, b), (a, entry(&f, "B")), (entry(&f, "A"), b)] {
+        for position in [InsertPosition::Before, InsertPosition::After] {
+            f.send(Message::SidebarReordered(ReorderEvent {
+                dragged,
+                target,
+                position,
+            }));
+            assert_eq!(sidebar(&f), "BA");
+        }
+    }
 }

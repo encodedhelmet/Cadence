@@ -20,6 +20,7 @@ mod placeholder;
 mod seek_steps;
 mod selection_bar;
 mod settings;
+mod sidebar;
 mod tracks;
 mod up_next;
 mod virtual_list;
@@ -40,8 +41,8 @@ pub const SPLIT_WIDTH: f32 = 640.0;
 pub use dialogs::view as dialog;
 pub use header::{end as header_end, start as header_start};
 pub use lyric_timing::cues as lyrics_cues;
-pub use menus::navigation as nav_context_menu;
 pub use now_playing::view as footer;
+pub use sidebar::view as sidebar;
 
 /// The main content area.
 pub fn content(state: &State) -> Element<'_, Message> {
