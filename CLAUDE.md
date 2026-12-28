@@ -44,6 +44,7 @@ It follows the Elm architecture:
 | `ui/now_playing.rs`, `ui/up_next.rs` | The bar at the bottom; the panel of what plays next |
 | `ui/lyrics.rs`, `follow.rs`, `lyric_row.rs`, `lyric_timing.rs`, `motion.rs` | Lyrics that follow the music |
 | `ui/virtual_list.rs` | A list that only builds the rows in view |
+| `ui/reorder.rs` | Dragging the rows of that list into another order |
 
 Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, and saved online lyrics in `<cache dir>/com.github.encodedhelmet.Cadence/lyrics`. The library cache is `library.json` in that cache folder.
 
@@ -59,6 +60,9 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 - `app/` has modules named `covers`, `lyrics` and `playlists`, like those in `src/`. In `app/mod.rs`, use the full path for the latter, such as `crate::playlists::remove`.
 - Keep slow work, such as reading files, decoding pictures and using the network, out of `update` and the views.
 - Libraries can have ten thousand tracks. Use `VirtualList` for long lists, not libcosmic's own.
+- A scrollable keeps the first ID that it had in its place in the window, whatever `.id()` says later. To scroll it from the engine, give it one ID that never changes, such as `TRACK_LIST`.
+- All events that arrived since the last frame are delivered with the cursor where it is now. What was pressed before a quick movement only follows from the `CursorMoved` events, as `virtual_list.rs` does.
+- When the rows of a page change, call `State::rows_changed`: it clears the selection and ends a drag.
 - iced's image widget with `ContentFit::Cover` draws beyond its bounds. Crop pictures when loading them, as `covers.rs` does.
 - libcosmic panics if the number of entries in an open menu changes. `VirtualList` closes the menu of a row when its `MenuKind` changes, so whatever adds or removes entries has to be in there.
 - `menu::items` needs `Copy` actions and ours carry paths, so `ui/menus.rs` builds `menu::Tree` directly.
