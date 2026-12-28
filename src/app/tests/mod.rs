@@ -10,10 +10,11 @@ mod playback;
 mod playlists;
 mod selection;
 mod settings;
+mod volume;
 
 use super::*;
 use crate::library;
-use crate::model::{LyricsStatus, ScanStatus, SortKey, TrackId};
+use crate::model::{LyricsStatus, ScanStatus, SortKey, TrackId, percent};
 use crate::player::tests::{next_event, silent_player, wait_for_position, wav};
 use crate::player::{PlayerEvent, PlayerEventKind};
 use cosmic::Renderer;

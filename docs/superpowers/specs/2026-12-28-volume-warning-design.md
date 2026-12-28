@@ -1,0 +1,36 @@
+# Warning about loud volume
+
+Approved by the user on 2026-12-28.
+
+## Why
+
+The user wants to be asked before the volume goes past a level that could damage hearing, and to see
+how high the volume is.
+
+## What it does
+
+- Settings get a "Volume" section: "Warn about loud volume", off by default, and while that is on
+  "Warn above", 60% by default, from 10% to 95% in steps of 5.
+- Raising the volume from the limit or below to above it stops at the limit and asks. "Raise"
+  goes to the level that was aimed for; "Cancel" and Escape stay at the limit.
+- When dragging, it asks once the slider is released, and not at all if it is back below the limit
+  by then. Keys and the wheel ask at once.
+- Above the limit, after agreeing, the volume moves freely. It asks again after it was at the limit
+  or below. Lowering never asks, nor does unmuting. Raising from muted counts as raising from 0.
+- While the warning is on, Cadence starts at the limit if the volume was above it. A lower volume is
+  kept.
+- The percentage is always shown beside the slider: 0% while muted.
+  The volume and the buttons beside it take the width they need, so in a narrower single-row bar the
+  transport is not quite in the middle.
+
+## Not included
+
+The volume of the system or the loudness at the ear. A slider in windows narrower than 860 px.
+
+## Approaches
+
+- *Raise the volume and only inform*: fewer clicks, but the loud part is heard first. Rejected by the
+  user.
+- *Hold and ask in the middle of dragging*: a modal dialog takes the release of the mouse button from
+  the slider, which then keeps following the pointer. Rejected.
+- *Hold, and ask on release*: chosen.

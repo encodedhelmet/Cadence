@@ -18,6 +18,8 @@ fn settings_are_kept() {
     for message in [
         Message::SetVolume(0.2),
         Message::SetVolume(0.3),
+        Message::SetVolumeWarning(true),
+        Message::SetVolumeLimit(45),
         Message::ToggleShuffle,
         Message::CycleRepeat,
         Message::SetLyricsOnline(false),
@@ -33,6 +35,8 @@ fn settings_are_kept() {
     let again = start();
     assert_eq!(again.config, app.config);
     assert_eq!(again.state.playback.volume, 0.3);
+    assert!(again.state.volume_warning.on);
+    assert_eq!(again.state.volume_warning.limit, 45);
     assert!(again.state.playback.shuffle && again.state.sort_descending);
     assert_eq!(again.state.playback.repeat, RepeatMode::All);
     assert!(!again.state.lyrics.online);

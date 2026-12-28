@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Tells steps of the seek slider with the keyboard or the wheel from dragging it.
+//! Tells steps of a slider with the keyboard or the wheel from dragging it.
 //!
-//! The slider sends the same message for both, but reports a release only after dragging. Its
-//! steps are also as fine as dragging needs, which is too little to notice in a song.
+//! The slider sends the same message for both, but reports a release only after dragging. The
+//! steps of the seek slider are also as fine as dragging needs, which is too little to notice in a
+//! song.
 
 use cosmic::iced::advanced::layout::{Limits, Node};
 use cosmic::iced::advanced::widget::{Operation, Tree};
@@ -17,14 +18,18 @@ const STEP: f64 = 5.0;
 /// Seconds for each pixel that a touchpad scrolls.
 const PER_PIXEL: f64 = 0.1;
 
-pub struct SeekSteps<'a, Message> {
+pub struct SliderSteps<'a, Message> {
     slider: Element<'a, Message>,
-    on_step: fn(f64) -> Message,
+    on_step: fn(f64, Message) -> Message,
 }
 
-impl<'a, Message> SeekSteps<'a, Message> {
-    /// `on_step` takes the seconds to move by, in place of what the slider would have sent.
-    pub fn new(slider: impl Into<Element<'a, Message>>, on_step: fn(f64) -> Message) -> Self {
+impl<'a, Message> SliderSteps<'a, Message> {
+    /// `on_step` takes the seconds to move by and what the slider would have sent, and returns what
+    /// to send in its place.
+    pub fn new(
+        slider: impl Into<Element<'a, Message>>,
+        on_step: fn(f64, Message) -> Message,
+    ) -> Self {
         Self {
             slider: slider.into(),
             on_step,
@@ -48,7 +53,7 @@ fn step(event: &Event) -> Option<f64> {
     }
 }
 
-impl<Message> Widget<Message, Theme, Renderer> for SeekSteps<'_, Message> {
+impl<Message> Widget<Message, Theme, Renderer> for SliderSteps<'_, Message> {
     fn children(&self) -> Vec<Tree> {
         vec![Tree::new(&self.slider)]
     }
@@ -94,7 +99,10 @@ impl<Message> Widget<Message, Theme, Renderer> for SeekSteps<'_, Message> {
             &mut inner,
             viewport,
         );
-        shell.merge(inner, |message| step.map_or(message, self.on_step));
+        shell.merge(inner, |message| match step {
+            Some(step) => (self.on_step)(step, message),
+            None => message,
+        });
     }
 
     fn draw(
@@ -147,8 +155,8 @@ impl<Message> Widget<Message, Theme, Renderer> for SeekSteps<'_, Message> {
     }
 }
 
-impl<'a, Message: 'a> From<SeekSteps<'a, Message>> for Element<'a, Message> {
-    fn from(steps: SeekSteps<'a, Message>) -> Self {
+impl<'a, Message: 'a> From<SliderSteps<'a, Message>> for Element<'a, Message> {
+    fn from(steps: SliderSteps<'a, Message>) -> Self {
         Element::new(steps)
     }
 }
@@ -179,7 +187,7 @@ mod tests {
             let slider = widget::slider(0.0..=100.0, 50.0, Sent::Preview)
                 .step(0.1)
                 .on_release(Sent::Commit);
-            let view = Element::from(SeekSteps::new(slider, Sent::Step));
+            let view = Element::from(SliderSteps::new(slider, |step, _| Sent::Step(step)));
             let size = Size::new(200.0, 40.0);
             let mut ui = UserInterface::build(view, size, cache.take().unwrap(), &mut renderer);
             let mut sent = Vec::new();

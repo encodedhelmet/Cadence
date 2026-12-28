@@ -13,6 +13,7 @@ mod selection;
 mod settings;
 #[cfg(test)]
 mod tests;
+mod volume;
 
 pub use instance::Flags;
 
@@ -24,7 +25,9 @@ use crate::export;
 use crate::library::{self, Index};
 use crate::library_cache::Cache;
 use crate::message::Message;
-use crate::model::{DIALOG_INPUT, Dialog, Page, PlayStatus, RepeatMode, SEARCH_INPUT, State};
+use crate::model::{
+    DIALOG_INPUT, Dialog, Page, PlayStatus, RepeatMode, SEARCH_INPUT, State, VolumeWarning,
+};
 use crate::player::Player;
 use crate::playlists::Store;
 use crate::queue::Queue;
@@ -69,6 +72,8 @@ pub struct App {
     seek_target: Option<Duration>,
     /// Counts movements of the seek slider.
     seek_revision: u64,
+    /// The percentage that the volume slider was dragged to, if the warning held it back.
+    loud_volume: Option<u8>,
     /// Counts requests for the cover of the current track.
     art_request: u64,
 
@@ -316,13 +321,21 @@ impl App {
                 self.state.lyrics.following = true;
                 self.seek(position);
             }
-            Message::SetVolume(volume) => {
-                if volume.is_finite() {
-                    self.state.playback.volume = volume.clamp(0.0, 1.0);
-                    self.state.playback.muted = false;
-                    self.apply_volume();
-                    return self.settings_changed();
-                }
+            Message::SetVolume(volume) => return self.drag_volume(volume),
+            Message::VolumeReleased => self.volume_released(),
+            Message::StepVolume(volume) => {
+                let task = self.drag_volume(volume);
+                self.volume_released();
+                return task;
+            }
+            Message::SetVolumeWarning(on) => {
+                self.state.volume_warning.on = on;
+                return self.settings_changed();
+            }
+            Message::SetVolumeLimit(limit) => {
+                self.state.volume_warning.limit =
+                    limit.clamp(VolumeWarning::MIN, VolumeWarning::MAX);
+                return self.settings_changed();
             }
             Message::ToggleMute => {
                 self.state.playback.muted = !self.state.playback.muted;
@@ -572,6 +585,7 @@ impl App {
             going_back: None,
             seek_target: None,
             seek_revision: 0,
+            loud_volume: None,
             art_request: 0,
             in_view: 0..0,
             up_next_in_view: 0..0,

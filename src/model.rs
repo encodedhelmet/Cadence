@@ -170,6 +170,8 @@ pub enum Dialog {
     RenamePlaylist(PlaylistId, String),
     DeletePlaylist(PlaylistId),
     ExportPlaylist(PlaylistId, export::Options),
+    /// Raise the volume to this percentage, which is above the limit of the warning.
+    LoudVolume(u8),
 }
 
 /// One row of the visible track list.
@@ -220,6 +222,32 @@ pub struct Playback {
     pub shuffle: bool,
     pub repeat: RepeatMode,
     pub art: Option<Art>,
+}
+
+impl Playback {
+    /// The volume as it is shown, which is 0 while muted.
+    pub fn percent(&self) -> u8 {
+        if self.muted { 0 } else { percent(self.volume) }
+    }
+}
+
+/// A volume from 0 to 1 as a percentage.
+pub fn percent(volume: f64) -> u8 {
+    (volume.clamp(0.0, 1.0) * 100.0).round() as u8
+}
+
+/// Asking before the volume gets loud.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VolumeWarning {
+    pub on: bool,
+    /// The highest percentage that does not need asking.
+    pub limit: u8,
+}
+
+impl VolumeWarning {
+    pub const MIN: u8 = 10;
+    pub const MAX: u8 = 95;
+    pub const STEP: u8 = 5;
 }
 
 /// The lyrics of the current track.
@@ -341,6 +369,7 @@ pub struct State {
     pub sort: SortKey,
     pub sort_descending: bool,
     pub playback: Playback,
+    pub volume_warning: VolumeWarning,
     pub lyrics: Lyrics,
     pub covers: Covers,
     pub dialog: Option<Dialog>,

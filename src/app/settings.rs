@@ -5,7 +5,7 @@
 use super::App;
 use crate::config::Config;
 use crate::message::Message;
-use crate::model::Page;
+use crate::model::{Page, VolumeWarning};
 use cosmic::app::Task;
 use cosmic::cosmic_config::CosmicConfigEntry;
 use std::time::{Duration, Instant};
@@ -17,11 +17,23 @@ const ECHO_PERIOD: Duration = Duration::from_secs(1);
 
 impl App {
     pub(super) fn apply_config(&mut self) {
+        let limit = self.config.volume_limit;
+        let warning = VolumeWarning {
+            on: self.config.volume_warning,
+            limit: limit.clamp(VolumeWarning::MIN, VolumeWarning::MAX),
+        };
+        self.state.volume_warning = warning;
         let volume = self.config.volume;
-        self.state.playback.volume = if volume.is_finite() {
+        let volume = if volume.is_finite() {
             volume.clamp(0.0, 1.0)
         } else {
             Config::default().volume
+        };
+        // Nobody agreed to a louder one since Cadence was started.
+        self.state.playback.volume = if warning.on {
+            volume.min(f64::from(warning.limit) / 100.0)
+        } else {
+            volume
         };
         self.state.playback.repeat = self.config.repeat;
         if !matches!(self.state.page, Page::Album(..) | Page::Artist(_)) {
@@ -36,6 +48,8 @@ impl App {
     /// Takes over the settings from the state, and writes them once they have settled.
     pub(super) fn settings_changed(&mut self) -> Task<Message> {
         self.config.volume = self.state.playback.volume;
+        self.config.volume_warning = self.state.volume_warning.on;
+        self.config.volume_limit = self.state.volume_warning.limit;
         self.config.shuffle = self.state.playback.shuffle;
         self.config.repeat = self.state.playback.repeat;
         self.config.lyrics_online = self.state.lyrics.online;
