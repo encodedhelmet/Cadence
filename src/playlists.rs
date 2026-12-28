@@ -2,14 +2,15 @@
 
 //! The user's playlists and the file they are kept in.
 
+use crate::files;
 use crate::model::{Playlist, PlaylistId};
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
-use std::io::{ErrorKind, Write};
+use std::fs;
+use std::io::ErrorKind;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::{fs, process};
 
 const VERSION: u32 = 1;
 
@@ -88,7 +89,6 @@ impl Store {
         }
     }
 
-    /// Replaces the file as a whole, so that a crash leaves either the old or the new one.
     pub fn save(&self, playlists: &[Playlist]) -> anyhow::Result<()> {
         if self.read_only {
             bail!("{} is unreadable", self.path.display());
@@ -105,21 +105,11 @@ impl Store {
                 .collect(),
         };
         let json = serde_json::to_vec_pretty(&document)?;
-        // Write through a symbolic link instead of replacing it.
-        let target = fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
-        let dir = target.parent().context("no parent directory")?;
-        fs::create_dir_all(dir)?;
-        let temporary = dir.join(format!(".playlists-{}.tmp", process::id()));
-        let written = fs::File::create(&temporary)
-            .and_then(|mut file| {
-                file.write_all(&json)?;
-                file.sync_all()
-            })
-            .and_then(|()| fs::rename(&temporary, &target));
-        if written.is_err() {
-            _ = fs::remove_file(&temporary);
+        if let Some(dir) = self.path.parent() {
+            fs::create_dir_all(dir)?;
         }
-        written.with_context(|| format!("writing {}", target.display()))
+        files::replace(&self.path, &json)
+            .with_context(|| format!("writing {}", self.path.display()))
     }
 
     fn backup_path(&self) -> PathBuf {
@@ -250,6 +240,7 @@ pub fn shift(playlists: &mut [Playlist], id: PlaylistId, position: usize, offset
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     fn sample() -> Vec<Playlist> {
         let mut playlists = Vec::new();
@@ -271,6 +262,18 @@ mod tests {
         // Overwriting works, and no temporary file stays behind.
         store.save(&playlists).unwrap();
         assert_eq!(fs::read_dir(dir.path().join("sub")).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn saving_keeps_the_file_private() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("playlists.json");
+        let store = Store::new(path.clone());
+        store.save(&sample()).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        store.save(&sample()).unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]

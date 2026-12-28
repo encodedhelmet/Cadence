@@ -6,18 +6,16 @@ mod formats;
 
 pub use formats::{Entry, Format, entries, percent_encode, write};
 
-use crate::fl;
+use crate::{files, fl};
 use anyhow::Context;
 use cosmic::dialog::ashpd;
 use cosmic::dialog::ashpd::desktop::ResponseError;
 use cosmic::dialog::ashpd::documents::{DocumentID, Documents};
 use cosmic::dialog::file_chooser::{self, FileFilter};
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
-use std::io::{self, ErrorKind, Write};
+use std::fs;
+use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
-use std::process;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 /// File names have at most 255 bytes. This leaves room for the extension, and for what the
 /// document portal adds to the names of temporary files.
@@ -253,41 +251,14 @@ fn resolve(path: &Path) -> PathBuf {
 
 /// Replaces the file as a whole where that is possible, or else writes into it.
 fn write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    static COUNTER: AtomicU32 = AtomicU32::new(0);
-
-    // Write through a symbolic link instead of replacing it.
-    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let temporary = target.with_file_name(format!(".cadence-{}-{n}.tmp", process::id()));
-    let mut file = match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)
-    {
-        Ok(file) => file,
-        // Opening the target would empty it, to no avail.
-        Err(why)
-            if matches!(
-                why.kind(),
-                ErrorKind::StorageFull | ErrorKind::QuotaExceeded
-            ) =>
-        {
-            return Err(why);
-        }
+    use ErrorKind::{FileTooLarge, QuotaExceeded, StorageFull};
+    match files::replace(path, bytes) {
+        // Opening the file would empty it, to no avail.
+        Err(why) if matches!(why.kind(), StorageFull | QuotaExceeded | FileTooLarge) => Err(why),
         // The directory may be off limits even though the file is not.
-        Err(_) => return fs::write(&target, bytes),
-    };
-    if let Err(why) = file.write_all(bytes).and_then(|()| file.sync_all()) {
-        _ = fs::remove_file(&temporary);
-        return Err(why);
+        Err(_) => fs::write(path, bytes),
+        Ok(()) => Ok(()),
     }
-    if let Ok(old) = fs::metadata(&target) {
-        _ = file.set_permissions(old.permissions());
-    }
-    fs::rename(&temporary, &target).or_else(|_| {
-        _ = fs::remove_file(&temporary);
-        fs::write(&target, bytes)
-    })
 }
 
 #[cfg(test)]
@@ -374,21 +345,14 @@ mod tests {
     }
 
     #[test]
-    fn files_are_replaced_as_a_whole() {
+    fn files_are_written_where_none_can_be_added() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.pls");
         write_file(&path, b"one").unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
-        let link = dir.path().join("link.pls");
-        symlink(&path, &link).unwrap();
-        write_file(&link, b"two").unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o500)).unwrap();
+        write_file(&path, b"two").unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"two");
-        assert_eq!(
-            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-            0o640
-        );
-        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
         assert!(write_file(&dir.path().join("gone/a.pls"), b"").is_err());
     }
 

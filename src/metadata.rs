@@ -49,15 +49,19 @@ fn parse_leniently(path: &Path, art: bool) -> anyhow::Result<TaggedFile> {
 }
 
 fn parse(path: &Path, art: bool, mode: ParsingMode) -> anyhow::Result<TaggedFile> {
-    // A malformed file must not take the scan down, even if it trips the parser.
-    catch_unwind(AssertUnwindSafe(|| {
+    guard(|| {
         let options = ParseOptions::new().read_cover_art(art).parsing_mode(mode);
         Ok(Probe::open(path)?
             .options(options)
             .guess_file_type()?
             .read()?)
-    }))
-    .unwrap_or_else(|_| anyhow::bail!("the parser panicked"))
+    })
+    .unwrap_or_else(|| anyhow::bail!("the parser panicked"))
+}
+
+/// Runs the parser. A malformed file must not take the scan down, even if it trips that.
+fn guard<T>(parse: impl FnOnce() -> T) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(parse)).ok()
 }
 
 fn apply_lofty(track: &mut Track, file: &TaggedFile) {
@@ -66,7 +70,7 @@ fn apply_lofty(track: &mut Track, file: &TaggedFile) {
     let mut tags: Vec<&Tag> = file.tags().iter().collect();
     tags.sort_by_key(|tag| tag.tag_type() != primary);
 
-    let text = |key: ItemKey| tags.iter().find_map(|tag| joined(tag, key));
+    let text = |key: ItemKey| tags.iter().find_map(|tag| join(tag.get_strings(key)));
     let number = |get: fn(&Tag) -> Option<u32>| {
         tags.iter()
             .find_map(|tag| get(tag))
@@ -116,11 +120,6 @@ fn apply_lofty(track: &mut Track, file: &TaggedFile) {
     track.codec = codec(&track.id, file).map(str::to_owned);
 }
 
-/// All values of a tag field.
-fn joined(tag: &Tag, key: ItemKey) -> Option<String> {
-    join(tag.get_strings(key))
-}
-
 /// Joins texts, trimmed and without empty ones or repeats.
 fn join<'a>(texts: impl Iterator<Item = &'a str>) -> Option<String> {
     let mut values: Vec<&str> = Vec::new();
@@ -148,8 +147,7 @@ fn year(tag: &Tag) -> Option<u32> {
 /// lofty has no `ItemKey` for out of its items, but gives them back when it is converted.
 fn own_fields(tag: &Tag) -> Vec<(String, String)> {
     let field = |name: &str, value: &str| (name.to_owned(), value.to_owned());
-    // As in `parse`, a malformed file must not take the scan down.
-    catch_unwind(AssertUnwindSafe(|| match tag.tag_type() {
+    guard(|| match tag.tag_type() {
         TagType::VorbisComments => VorbisComments::from(tag.clone())
             .items()
             .map(|(name, value)| field(name, value))
@@ -173,13 +171,13 @@ fn own_fields(tag: &Tag) -> Vec<(String, String)> {
             .filter_map(|item| Some(field(item.key(), item.value().text()?)))
             .collect(),
         _ => Vec::new(),
-    }))
+    })
     .unwrap_or_default()
 }
 
 /// The texts in the comment chunk of AIFF and DFF files, which lofty also keeps out of the items.
 fn chunk_comments(tag: &Tag) -> Vec<String> {
-    catch_unwind(AssertUnwindSafe(|| match tag.tag_type() {
+    guard(|| match tag.tag_type() {
         TagType::AiffText => {
             let comments = AiffTextChunks::from(tag.clone()).comments;
             let comments = comments.into_iter().flatten();
@@ -190,7 +188,7 @@ fn chunk_comments(tag: &Tag) -> Vec<String> {
             comments.map(|comment| comment.text).collect()
         }
         _ => Vec::new(),
-    }))
+    })
     .unwrap_or_default()
 }
 
@@ -225,15 +223,12 @@ fn mp4_codec(path: &Path) -> Option<&'static str> {
     use lofty::mp4::{Mp4Codec, Mp4File};
     let mut file = fs::File::open(path).ok()?;
     let options = ParseOptions::new().read_tags(false).read_cover_art(false);
-    match Mp4File::read_from(&mut file, options)
-        .ok()?
-        .properties()
-        .codec()
-    {
-        Some(Mp4Codec::AAC) => Some("AAC"),
-        Some(Mp4Codec::ALAC) => Some("ALAC"),
-        Some(Mp4Codec::MP3) => Some("MP3"),
-        Some(Mp4Codec::FLAC) => Some("FLAC"),
+    let file = guard(|| Mp4File::read_from(&mut file, options))?.ok()?;
+    match file.properties().codec()? {
+        Mp4Codec::AAC => Some("AAC"),
+        Mp4Codec::ALAC => Some("ALAC"),
+        Mp4Codec::MP3 => Some("MP3"),
+        Mp4Codec::FLAC => Some("FLAC"),
         _ => None,
     }
 }

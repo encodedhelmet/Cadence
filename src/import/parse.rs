@@ -5,6 +5,7 @@
 //! The content comes from anywhere, so nothing here may panic or take more than a little memory.
 
 use crate::export::Format;
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
@@ -13,6 +14,10 @@ use std::path::{Path, PathBuf};
 const MAX_ENTRIES: usize = 50_000;
 /// Enough for that many entries with all that players write about them.
 const MAX_NODES: u32 = 2_000_000;
+/// For one XML element, and for the whole document. The parser compares all attributes of an
+/// element with each other, and copies the namespaces of an element to those inside it.
+const MAX_ATTRIBUTES: usize = 1_000;
+const MAX_PREFIXES: usize = 64;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Parsed {
@@ -174,6 +179,10 @@ fn pls(bytes: &[u8]) -> Parsed {
 /// The parser has no access to anything but this text. It refuses document type definitions, and
 /// so has no entities to expand.
 fn xml(text: &str) -> Option<Parsed> {
+    if is_slow(text) {
+        tracing::warn!("refused a playlist that would take too long to read");
+        return None;
+    }
     let options = roxmltree::ParsingOptions {
         allow_dtd: false,
         nodes_limit: MAX_NODES,
@@ -228,6 +237,21 @@ fn xml(text: &str) -> Option<Parsed> {
     } else {
         None
     }
+}
+
+/// Whether XML has more attributes or namespaces than any playlist needs. Counts too many rather
+/// than too few, as some of what looks like them may be text.
+fn is_slow(text: &str) -> bool {
+    let attributes = |element: &str| element.bytes().filter(|&byte| byte == b'=').count();
+    let prefixes: HashSet<&str> = text
+        .split("xmlns:")
+        .skip(1)
+        .filter_map(|rest| rest.split(|c: char| c == '=' || c.is_whitespace()).next())
+        .collect();
+    prefixes.len() > MAX_PREFIXES
+        || text
+            .split('<')
+            .any(|element| attributes(element) > MAX_ATTRIBUTES)
 }
 
 /// An entry of a format that holds paths, and URIs in their place.

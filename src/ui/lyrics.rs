@@ -26,6 +26,7 @@ const NARROW: f32 = 520.0;
 /// Below this height the heading has no second line.
 const SHORT: f32 = 280.0;
 const PLAIN_SIZE: f32 = 18.0;
+
 pub fn view(state: &State) -> Element<'_, Message> {
     widget::responsive(|size| {
         let short = size.height < SHORT;

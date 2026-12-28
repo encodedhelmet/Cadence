@@ -4,13 +4,12 @@
 
 use super::online::Query;
 use super::{Lyrics, Source, lrc, lyricsfile};
+use crate::files;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::process;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -84,24 +83,11 @@ impl Saved {
         age.is_some_and(|age| age < lifetime.as_secs())
     }
 
-    /// Replaces the file as a whole, so that a crash leaves either the old or the new one.
     pub fn write(&self, dir: &Path) -> anyhow::Result<()> {
-        static COUNT: AtomicU32 = AtomicU32::new(0);
         let json = serde_json::to_vec(self)?;
         fs::create_dir_all(dir)?;
-        let target = path(dir, &self.query);
-        let count = COUNT.fetch_add(1, Ordering::Relaxed);
-        let temporary = dir.join(format!(".{}-{count}.tmp", process::id()));
-        let written = File::create(&temporary)
-            .and_then(|mut file| {
-                file.write_all(&json)?;
-                file.sync_all()
-            })
-            .and_then(|()| fs::rename(&temporary, &target));
-        if written.is_err() {
-            _ = fs::remove_file(&temporary);
-        }
-        written.with_context(|| format!("writing {}", target.display()))
+        let path = path(dir, &self.query);
+        files::replace(&path, &json).with_context(|| format!("writing {}", path.display()))
     }
 }
 

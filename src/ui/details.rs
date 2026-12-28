@@ -10,7 +10,7 @@ use cosmic::iced::{Alignment, Length};
 use cosmic::{Element, theme, widget};
 use std::sync::Arc;
 
-pub const COVER_SIZE: f32 = 160.0;
+const COVER_SIZE: f32 = 160.0;
 
 /// Details of the given track, or of the one now playing.
 pub fn view<'a>(state: &'a State, id: Option<&TrackId>) -> Element<'a, Message> {
@@ -73,6 +73,9 @@ pub fn view<'a>(state: &'a State, id: Option<&TrackId>) -> Element<'a, Message> 
         ],
     );
 
+    let size = (track.file_size > 0).then(|| format::file_size(track.file_size));
+    let file = section(fl!("file"), [(fl!("file-size"), size)]);
+
     widget::column::with_capacity(5)
         .push_maybe(cover.map(|art| {
             widget::container(artwork::cover(Some(art), icons::TRACK, COVER_SIZE))
@@ -86,7 +89,7 @@ pub fn view<'a>(state: &'a State, id: Option<&TrackId>) -> Element<'a, Message> 
                 .map(|comment| block(fl!("comment"), comment)),
         )
         .push_maybe(audio)
-        .push_maybe(section(fl!("file"), file(track)))
+        .push_maybe(file)
         .push(block(
             fl!("file-path"),
             track.id.to_string_lossy().into_owned(),
@@ -101,13 +104,6 @@ fn find<'a>(state: &'a State, id: &TrackId) -> Option<&'a Arc<Track>> {
         .library
         .get(id)
         .or_else(|| state.playback.current.as_ref().filter(|t| t.id == *id))
-}
-
-fn file(track: &Track) -> [(String, Option<String>); 1] {
-    [(
-        fl!("file-size"),
-        (track.file_size > 0).then(|| format::file_size(track.file_size)),
-    )]
 }
 
 /// `None` when no value is present.
@@ -149,7 +145,7 @@ fn block<'a>(title: String, text: String) -> Element<'a, Message> {
         .into()
 }
 
-/// "3 of 12", or either number alone.
+/// "3 of 12", or the number alone.
 fn position(number: Option<u32>, total: Option<u32>) -> Option<String> {
     match (number, total) {
         (Some(number), Some(total)) => Some(fl!(

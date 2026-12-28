@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+//! The dialogs about playlists.
+
 use crate::export::{Format, Options};
 use crate::fl;
 use crate::message::Message;
@@ -11,12 +13,8 @@ const MAX_WIDTH: f32 = 420.0;
 
 pub fn view(state: &State) -> Option<Element<'_, Message>> {
     let name = |id: PlaylistId| {
-        state
-            .playlists
-            .iter()
-            .find(|playlist| playlist.id == id)
-            .map(|playlist| playlist.name.clone())
-            .unwrap_or_default()
+        let playlist = state.playlist(id);
+        playlist.map(|p| p.name.clone()).unwrap_or_default()
     };
 
     let dialog = match state.dialog.as_ref()? {

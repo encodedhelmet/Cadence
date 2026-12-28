@@ -3,7 +3,7 @@
 //! The bar at the bottom of the window.
 
 use super::seek_steps::SeekSteps;
-use super::{artwork, ellipsized, format, icon_button, icons};
+use super::{artwork, ellipsized, format, icon_button, icons, subtitle, with_tooltip};
 use crate::fl;
 use crate::message::Message;
 use crate::model::{ContextPage, PlayStatus, RepeatMode, State};
@@ -104,10 +104,7 @@ fn track(state: &State, cover: f32) -> Element<'_, Message> {
             .into();
     };
 
-    let subtitle = format::join([
-        track.artist.clone().unwrap_or_default(),
-        track.album.clone().unwrap_or_default(),
-    ]);
+    let subtitle = subtitle(track);
     let text = widget::column::with_capacity(2)
         .push(ellipsized(widget::text::heading(track.display_title())))
         .push_maybe((!subtitle.is_empty()).then(|| ellipsized(widget::text::caption(subtitle))));
@@ -123,12 +120,7 @@ fn track(state: &State, cover: f32) -> Element<'_, Message> {
     .on_press(Message::ToggleContext(ContextPage::TrackDetails(Some(
         track.id.clone(),
     ))));
-    widget::tooltip(
-        button,
-        widget::text::body(fl!("track-details")),
-        widget::tooltip::Position::Top,
-    )
-    .into()
+    with_tooltip(button, fl!("track-details"))
 }
 
 /// Padding and spacing of the icon buttons.
@@ -302,12 +294,7 @@ fn toggle<'a>(
             theme::Button::Icon
         })
         .on_press(message);
-    widget::tooltip(
-        button,
-        widget::text::body(label),
-        widget::tooltip::Position::Top,
-    )
-    .into()
+    with_tooltip(button, label)
 }
 
 fn volume_slider(state: &State) -> Element<'_, Message> {

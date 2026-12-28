@@ -19,7 +19,7 @@ jobs:
           gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-good
           libxkbcommon-devel wayland-devel
       - uses: actions/checkout@v7
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: just check
       - run: just test --locked
       - name: Validate the desktop entry and metadata

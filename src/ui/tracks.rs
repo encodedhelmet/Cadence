@@ -141,22 +141,14 @@ fn heading(state: &State, columns: Columns, short: bool) -> Option<Element<'_, M
                     .find_map(|row| row.track.year)
                     .map(|year| year.to_string()),
             );
-            if album.is_empty() {
-                fl!("unknown-album")
-            } else {
-                album.clone()
-            }
+            album.clone()
         }
         Page::Artist(artist) => {
             back = Some((fl!("back-to-artists"), Page::Artists));
-            if artist.is_empty() {
-                fl!("unknown-artist")
-            } else {
-                artist.clone()
-            }
+            artist.clone()
         }
         Page::Playlist(id) => {
-            let playlist = state.playlists.iter().find(|playlist| playlist.id == *id);
+            let playlist = state.playlist(*id);
             actions.push(
                 icon_button(
                     icons::RENAME,

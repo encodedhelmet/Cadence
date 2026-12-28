@@ -5,6 +5,7 @@
 use crate::model::{Playback, RepeatMode};
 use cosmic::widget::icon;
 
+pub const ADD: &str = "list-add-symbolic";
 pub const ALBUM: &str = "media-optical-symbolic";
 pub const ARTIST: &str = "system-users-symbolic";
 pub const DELETE: &str = "edit-delete-symbolic";

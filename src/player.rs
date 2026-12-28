@@ -34,6 +34,8 @@ pub enum PlayerEventKind {
     EndOfTrack,
     /// The track cannot be played, or not any further.
     Error(String),
+    /// Where playback is, which `Player::ticks` reports.
+    Position(Duration),
     /// `Player::duration` may have a new answer.
     DurationChanged,
     /// The audio device went away. Playback needs `Player::reclock` to go on.
@@ -234,7 +236,7 @@ impl Player {
 
     /// Reports the position of the loaded track regularly, and whenever it passes one of `cues`,
     /// which are in order.
-    pub fn ticks(&self, cues: Arc<[Duration]>) -> Subscription<Duration> {
+    pub fn ticks(&self, cues: Arc<[Duration]>) -> Subscription<PlayerEvent> {
         let source = TickSource {
             playbin: self.playbin.clone(),
             shared: self.shared.clone(),
@@ -287,7 +289,7 @@ impl Hash for TickSource {
     }
 }
 
-fn ticks(source: TickSource) -> BoxStream<'static, Duration> {
+fn ticks(source: TickSource) -> BoxStream<'static, PlayerEvent> {
     // With the time of the last report, and how many cues had passed by then.
     stream::unfold((source, None), |(source, last)| async move {
         loop {
@@ -301,7 +303,11 @@ fn ticks(source: TickSource) -> BoxStream<'static, Duration> {
             if let Some(position) = position(&source.playbin, &source.shared) {
                 let passed = source.cues.partition_point(|cue| *cue <= position);
                 if wait.is_zero() || last.is_some_and(|(_, before)| before != passed) {
-                    return Some((position, (source, Some((Instant::now(), passed)))));
+                    let event = PlayerEvent {
+                        generation: source.generation,
+                        kind: PlayerEventKind::Position(position),
+                    };
+                    return Some((event, (source, Some((Instant::now(), passed)))));
                 }
                 if let Some(next) = source.cues.get(passed) {
                     wait = wait.min(next.saturating_sub(position));
@@ -462,7 +468,9 @@ pub mod tests {
         runtime.block_on(async {
             let mut ticks = ticks(source);
             let mut first_past = async |cue: Duration| loop {
-                let position = ticks.next().await.unwrap();
+                let PlayerEventKind::Position(position) = ticks.next().await.unwrap().kind else {
+                    unreachable!()
+                };
                 if position >= cue {
                     return position - cue;
                 }

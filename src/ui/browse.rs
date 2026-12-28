@@ -94,18 +94,13 @@ fn heading<'a>(text: String) -> Element<'a, Message> {
 }
 
 fn album<'a>(state: &'a State, entry: &'a AlbumEntry) -> Element<'a, Message> {
-    let title = if entry.album.is_empty() {
-        fl!("unknown-album")
-    } else {
-        entry.album.clone()
-    };
     row(
         artwork::cover(
             state.covers.get(&entry.first),
             icons::ALBUM,
             artwork::ROW_SIZE,
         ),
-        title,
+        entry.album.clone(),
         format::join([
             entry.artist.clone().unwrap_or_default(),
             entry.year.map(|year| year.to_string()).unwrap_or_default(),
@@ -116,14 +111,9 @@ fn album<'a>(state: &'a State, entry: &'a AlbumEntry) -> Element<'a, Message> {
 }
 
 fn artist(entry: &ArtistEntry) -> Element<'_, Message> {
-    let title = if entry.artist.is_empty() {
-        fl!("unknown-artist")
-    } else {
-        entry.artist.clone()
-    };
     row(
         artwork::fallback(icons::ARTIST, artwork::ROW_SIZE),
-        title,
+        entry.artist.clone(),
         format::join([
             release_count(entry.album_count, entry.single_count),
             format::track_count(entry.track_count),

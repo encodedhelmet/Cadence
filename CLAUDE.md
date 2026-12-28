@@ -23,7 +23,7 @@ It follows the Elm architecture:
 1. `src/model.rs`: `State` holds everything the interface shows. It is plain data.
 2. `src/ui/`: views are pure functions of `State`. They emit messages and change nothing.
 3. `src/message.rs`: `Message` is the contract between the interface and the engine.
-4. `src/app.rs`: `App` owns the state, player, queue, playlists and settings. `App::handle` handles each message and returns tasks for slow work.
+4. `src/app/`: `App` owns the state, player, queue, playlists and settings. `App::handle` in `mod.rs` handles each message and returns tasks for slow work. What takes more than a few lines is in the module for its topic, such as `playback.rs`.
 
 | Module | Purpose |
 | --- | --- |
@@ -35,6 +35,7 @@ It follows the Elm architecture:
 | `import/`, `export/` | M3U8, M3U, PLS, XSPF and WPL files |
 | `lyrics/` | Lyrics beside the track, in its tags, saved earlier, or from LRCLIB |
 | `config.rs` | Settings, kept by cosmic-config |
+| `files.rs` | Replaces a file as a whole: playlists, exports and saved lyrics |
 | `ui/mod.rs` | Entry points of the views, and shared helpers |
 | `ui/tracks.rs`, `ui/browse.rs` | Track lists; the Albums and Artists pages |
 | `ui/now_playing.rs`, `ui/up_next.rs` | The bar at the bottom; the panel of what plays next |
@@ -46,10 +47,12 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 ## Things to know
 
 - A track is identified by its absolute path (`TrackId`). Playlists may name files that no longer exist, and may hold a track more than once, so refer to entries by position.
-- Results can arrive late. Player events carry a generation, and scans and lyrics a request number; stale ones must be ignored. Do the same for new background work.
+- Results can arrive late. Player events, positions included, carry a generation, and scans, lyrics and the current cover a request number; stale ones must be ignored. Do the same for new background work.
 - Most lyrics only tell when a line starts. `lyrics/lines.rs` estimates when it ends, so that a long pause after it is shown as a break.
 - lofty leaves fields that it has no `ItemKey` for, such as `SYNCEDLYRICS`, out of a `Tag`. `metadata.rs` gets them back by converting the tag to its own format. Ordinary lyrics of MP3 files are `UnsyncLyrics`, not `Lyrics`.
 - lofty rejects a whole file for one malformed ID3 frame. Lyrics and covers are then read again leniently, but `metadata::read` must not do that: it falls back to GStreamer, which can read some dates that lofty would leave out.
+- lofty can panic on a malformed file. In `metadata.rs`, call it through `guard`, or the scan loses tracks.
+- `app/` has modules named `covers`, `lyrics` and `playlists`, like those in `src/`. In `app/mod.rs`, use the full path for the latter, such as `crate::playlists::remove`.
 - Keep slow work, such as reading files, decoding pictures and using the network, out of `update` and the views.
 - Libraries can have ten thousand tracks. Use `VirtualList` for long lists, not libcosmic's own.
 - iced's image widget with `ContentFit::Cover` draws beyond its bounds. Crop pictures when loading them, as `covers.rs` does.
@@ -61,13 +64,14 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 ## Rules for the code
 
 - Never change the user's music files.
-- Playlist files and lyrics are untrusted: parsing must not panic or use much memory.
+- Playlist files and lyrics are untrusted: parsing must not panic, hang or use much memory. The XML parser takes quadratic time for many attributes or namespaces, so `import/parse.rs` checks their number first.
+- Write files with `files::replace`, which keeps their permissions and never leaves them half written.
 - Only LRCLIB may be contacted, only for lyrics, and only with the title, artist, album and duration of a track. The user can turn this off. Do not add other services without asking.
 - Text for the user goes in `i18n/en/cadence.ftl` and is used through `fl!()`.
 - Take colors, spacing and corner radii from the theme; do not hard-code them. Icons are named in `ui/icons.rs` and must exist in the COSMIC icon theme.
 - Give icon buttons a label with `icon_button`, for the tooltip and screen readers.
 - Start source files with `// SPDX-License-Identifier: GPL-3.0-only`, followed by a `//!` line on the module's purpose.
-- Add tests for changes in behavior. `app.rs` has a `Fixture` that sends messages to a real `App` with a silent player.
+- Add tests for changes in behavior. `app/tests/mod.rs` has a `Fixture` that sends messages to a real `App` with a silent player.
 - Update `README.md` when features change.
 
 ## Git and releases
@@ -77,6 +81,7 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 - Delete the branch after merging.
 - Keep unrelated changes on separate branches. A push to an open pull request starts all its checks again.
 - Dependabot opens pull requests weekly, with libcosmic apart from the other crates. Push fixes to its branch. Before merging, look for changes in behavior that still compile: for lofty, write tests that pass on the old version first; for libcosmic, look at the app.
+- Pin third-party GitHub actions to a commit, with the version in a comment. Dependabot updates both.
 - Never commit binaries, packages or a development environment. Packages are built by GitHub Actions and published only on the Releases page.
 - There is one RPM, built on Fedora 44. Do not add others.
 - Release only when asked. "Release a version" in `README.md` has the steps; also add a changelog entry in `packaging/debian/changelog` and `packaging/rpm/cadence.spec`. Pushing a `v*` tag publishes the release, so the version change must be merged first.
@@ -87,4 +92,4 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 - The whole folder is scanned at each start.
 - Playlists are saved on the interface thread.
 - Search is sensitive to accents.
-- `app.rs` is too large; put new logic in its own module where possible.
+- `cargo audit` reports RUSTSEC-2026-0724 in `zbus` 5, which only libcosmic can fix. Look again when updating libcosmic.

@@ -11,8 +11,6 @@ artists = Artists
 queue = Queue
 back-to-albums = Back to albums
 back-to-artists = Back to artists
-unknown-album = Unknown album
-unknown-artist = Unknown artist
 
 # Counts and lengths
 track-count = { $count ->
@@ -191,10 +189,6 @@ nothing-here-title = Nothing to show
 nothing-here-body = No tracks have the tags this page lists.
 
 # Engine
-nav-songs = Songs
-nav-albums = Albums
-nav-artists = Artists
-nav-queue = Queue
 scan-missing = The folder { $dir } does not exist.
 scan-unreadable = The folder { $dir } cannot be read.
 scan-crashed = The scan stopped unexpectedly.
