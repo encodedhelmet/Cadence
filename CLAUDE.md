@@ -36,7 +36,7 @@ It follows the Elm architecture:
 | `import/`, `export/` | M3U8, M3U, PLS, XSPF and WPL files |
 | `lyrics/` | Lyrics beside the track, in its tags, saved earlier, or from LRCLIB |
 | `config.rs` | Settings, kept by cosmic-config |
-| `files.rs` | Replaces a file as a whole: playlists, exports and saved lyrics |
+| `files.rs` | Replaces a file as a whole: playlists, exports, saved lyrics and the library cache. Keeps paths in JSON |
 | `ui/mod.rs` | Entry points of the views, and shared helpers |
 | `ui/tracks.rs`, `ui/browse.rs` | Track lists; the Albums and Artists pages |
 | `ui/now_playing.rs`, `ui/up_next.rs` | The bar at the bottom; the panel of what plays next |
