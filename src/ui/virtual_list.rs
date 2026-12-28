@@ -13,17 +13,31 @@
 use cosmic::iced::advanced::layout::{Limits, Node};
 use cosmic::iced::advanced::widget::{Operation, Tree, tree};
 use cosmic::iced::advanced::{Clipboard, Layout, Shell, Widget, overlay, renderer};
+use cosmic::iced::keyboard::{self, Key, key::Named};
 use cosmic::iced::{Event, Length, Point, Rectangle, Size, Vector, mouse, touch, window};
 use cosmic::{Element, Renderer, Theme};
+use std::cell::Cell;
 use std::ops::Range;
 
 /// Rows built beyond each edge of the viewport.
 const OVERSCAN: usize = 4;
 
+/// Menus of the same kind have the same entries, apart from what these say and do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MenuKind {
+    /// Whether it is about all selected rows.
+    pub selection: bool,
+    /// Whether any of the files exists.
+    pub playable: bool,
+    /// How many playlists there are to choose from.
+    pub playlists: usize,
+}
+
 pub struct VirtualList<'a, Message> {
     len: usize,
     row_height: f32,
     build: Box<dyn Fn(usize) -> Element<'a, Message> + 'a>,
+    menu_kind: Option<Box<dyn Fn(usize) -> MenuKind + 'a>>,
     on_scroll: Option<fn(Range<usize>) -> Message>,
     /// The built rows, for the range held in `State`.
     rows: Vec<Element<'a, Message>>,
@@ -35,6 +49,10 @@ struct State {
     /// The layouts of the built rows, relative to the list. Kept here rather than in the list's
     /// own node, as a `Layout` can only be moved by making it anew from its node.
     nodes: Vec<Node>,
+    /// What the menus of the built rows are like.
+    menu_kinds: Vec<MenuKind>,
+    /// Whether the menu of a row was open when the overlays last had their turn.
+    menu_open: Cell<bool>,
 }
 
 impl State {
@@ -64,6 +82,16 @@ fn cursor_in_window(cursor: mouse::Cursor, scrolled: Vector) -> mouse::Cursor {
     }
 }
 
+fn is_escape(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(Named::Escape),
+            ..
+        })
+    )
+}
+
 impl<'a, Message> VirtualList<'a, Message> {
     pub fn new(
         len: usize,
@@ -74,9 +102,17 @@ impl<'a, Message> VirtualList<'a, Message> {
             len,
             row_height,
             build: Box::new(build),
+            menu_kind: None,
             on_scroll: None,
             rows: Vec::new(),
         }
+    }
+
+    /// Which entries the menu of a row has. If that changes while the menu is open, it closes:
+    /// libcosmic measures the entries when it opens, and panics if their number is another later.
+    pub fn menu_kind(mut self, menu_kind: impl Fn(usize) -> MenuKind + 'a) -> Self {
+        self.menu_kind = Some(Box::new(menu_kind));
+        self
     }
 
     /// The message to send when other rows come into view, or close to it.
@@ -104,12 +140,21 @@ impl<'a, Message> VirtualList<'a, Message> {
             .map(Some)
             .collect();
 
+        let kinds = self.menu_kind.as_ref();
+        let kinds = kinds.map_or_else(Vec::new, |kind| range.clone().map(kind).collect());
+        let old_kinds = std::mem::replace(&mut state.menu_kinds, kinds.clone());
+        let menu_open = state.menu_open.get();
+        // With new state, the menu is closed.
+        let keeps = |old: usize, new: usize| !menu_open || old_kinds.get(old) == kinds.get(new);
+
         self.rows = range.clone().map(|index| (self.build)(index)).collect();
+        let start = range.start;
         tree.children = range
             .zip(&mut self.rows)
             .map(|(index, row)| {
                 let kept = index
                     .checked_sub(old.start)
+                    .filter(|i| keeps(*i, index - start))
                     .and_then(|i| old_trees.get_mut(i))
                     .and_then(Option::take);
                 let mut child = kept.unwrap_or_else(|| Tree::new(&*row));
@@ -196,6 +241,10 @@ impl<Message> Widget<Message, Theme, Renderer> for VirtualList<'_, Message> {
                 tree, event, layout, cursor, renderer, clipboard, shell, &viewport,
             );
         }
+        // libcosmic's context menu closes, but lets the key through.
+        if is_escape(event) && state.menu_open.take() {
+            shell.capture_event();
+        }
     }
 
     fn draw(
@@ -281,10 +330,14 @@ impl<Message> Widget<Message, Theme, Renderer> for VirtualList<'_, Message> {
                     .overlay(tree, layout, renderer, viewport, Vector::ZERO)
             })
             .collect();
+        if children.is_empty() {
+            state.menu_open.set(false);
+        }
         (!children.is_empty()).then(|| {
-            overlay::Element::new(Box::new(RowOverlays(overlay::Group::with_children(
-                children,
-            ))))
+            overlay::Element::new(Box::new(RowOverlays {
+                group: overlay::Group::with_children(children),
+                menu_open: &state.menu_open,
+            }))
         })
     }
 }
@@ -294,11 +347,14 @@ impl<Message> Widget<Message, Theme, Renderer> for VirtualList<'_, Message> {
 /// libcosmic's context menu closes as soon as it sees a press while it is open. Its overlay is then
 /// gone before the button is released, still takes the button to be held when it opens again, and
 /// ignores the pointer. Without the press, the overlay closes the menu on release instead.
-struct RowOverlays<'a, Message>(overlay::Group<'a, Message, Theme, Renderer>);
+struct RowOverlays<'a, Message> {
+    group: overlay::Group<'a, Message, Theme, Renderer>,
+    menu_open: &'a Cell<bool>,
+}
 
 impl<Message> overlay::Overlay<Message, Theme, Renderer> for RowOverlays<'_, Message> {
     fn layout(&mut self, renderer: &Renderer, bounds: Size) -> Node {
-        self.0.layout(renderer, bounds)
+        self.group.layout(renderer, bounds)
     }
 
     fn update(
@@ -310,10 +366,12 @@ impl<Message> overlay::Overlay<Message, Theme, Renderer> for RowOverlays<'_, Mes
         clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
     ) {
-        self.0
+        self.group
             .update(event, layout, cursor, renderer, clipboard, shell);
         // Menus claim the pointer everywhere in the window, tooltips nowhere.
-        if self.mouse_interaction(layout, cursor, renderer) == mouse::Interaction::None {
+        let interaction = self.mouse_interaction(layout, cursor, renderer);
+        self.menu_open.set(interaction != mouse::Interaction::None);
+        if !self.menu_open.get() {
             return;
         }
         match event {
@@ -334,7 +392,7 @@ impl<Message> overlay::Overlay<Message, Theme, Renderer> for RowOverlays<'_, Mes
         layout: Layout<'_>,
         cursor: mouse::Cursor,
     ) {
-        self.0.draw(renderer, theme, style, layout, cursor);
+        self.group.draw(renderer, theme, style, layout, cursor);
     }
 
     fn mouse_interaction(
@@ -343,11 +401,11 @@ impl<Message> overlay::Overlay<Message, Theme, Renderer> for RowOverlays<'_, Mes
         cursor: mouse::Cursor,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        self.0.mouse_interaction(layout, cursor, renderer)
+        self.group.mouse_interaction(layout, cursor, renderer)
     }
 
     fn operate(&mut self, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
-        self.0.operate(layout, renderer, operation);
+        self.group.operate(layout, renderer, operation);
     }
 
     fn overlay<'a>(
@@ -355,11 +413,11 @@ impl<Message> overlay::Overlay<Message, Theme, Renderer> for RowOverlays<'_, Mes
         layout: Layout<'a>,
         renderer: &Renderer,
     ) -> Option<overlay::Element<'a, Message, Theme, Renderer>> {
-        overlay::Overlay::overlay(&mut self.0, layout, renderer)
+        overlay::Overlay::overlay(&mut self.group, layout, renderer)
     }
 
     fn index(&self) -> f32 {
-        self.0.index()
+        self.group.index()
     }
 }
 
@@ -373,8 +431,9 @@ impl<'a, Message: 'a> From<VirtualList<'a, Message>> for Element<'a, Message> {
 mod tests {
     use super::*;
     use cosmic::iced::advanced::{clipboard, renderer::Headless};
+    use cosmic::iced::keyboard::{Location, Modifiers, key::Physical};
     use cosmic::iced::runtime::user_interface::{Cache, UserInterface};
-    use cosmic::iced::{Color, Font, Pixels};
+    use cosmic::iced::{Color, Font, Pixels, event};
     use cosmic::widget::{self, menu};
     use mouse::Button::{Left, Right};
     use mouse::Event::{ButtonPressed, ButtonReleased, CursorMoved, WheelScrolled};
@@ -385,8 +444,8 @@ mod tests {
 
     /// Rows with a menu that opens with a right click and from a button at their start. The
     /// entry in its submenu sends the index of the row.
-    fn list(len: usize) -> Element<'static, usize> {
-        let list = VirtualList::new(len, ROW_HEIGHT, |index| {
+    fn list(len: usize, entries: usize) -> Element<'static, usize> {
+        let list = VirtualList::new(len, ROW_HEIGHT, move |index| {
             let button = |label, message| {
                 menu::menu_button(vec![widget::text::body(label).into()]).on_press_maybe(message)
             };
@@ -395,7 +454,8 @@ mod tests {
                 menu::Tree::with_children(button, children)
             };
             let entry = Element::from(button("Entry", Some(index)));
-            let items = vec![folder("Folder", vec![entry.into()])];
+            let mut items = vec![folder("Folder", vec![entry.into()])];
+            items.extend((1..entries).map(|_| Element::from(button("More", None)).into()));
             let bar = menu::bar(vec![folder("Menu", items.clone())])
                 .item_width(menu::ItemWidth::Uniform(WIDTH));
             let row = widget::row::with_capacity(2)
@@ -405,6 +465,11 @@ mod tests {
             widget::context_menu(row, Some(items))
                 .item_width(menu::ItemWidth::Uniform(WIDTH))
                 .into()
+        })
+        .menu_kind(move |_| MenuKind {
+            selection: false,
+            playable: true,
+            playlists: entries,
         });
         widget::scrollable(list).into()
     }
@@ -412,6 +477,8 @@ mod tests {
     /// Runs the list the way the application does: each event is handled before the next arrives.
     struct Window {
         len: usize,
+        /// How many entries the menus have.
+        entries: usize,
         cache: Option<Cache>,
         renderer: Renderer,
         cursor: Point,
@@ -423,6 +490,7 @@ mod tests {
             let renderer = Renderer::new(Font::default(), Pixels(14.0), Some("tiny-skia")).await;
             Self {
                 len,
+                entries: 1,
                 cache: Some(Cache::new()),
                 renderer: renderer.unwrap(),
                 cursor: Point::ORIGIN,
@@ -430,18 +498,26 @@ mod tests {
             }
         }
 
-        fn send(&mut self, event: Event) {
+        /// Returns whether a widget made use of the event.
+        fn send(&mut self, event: Event) -> bool {
+            let mut captured = false;
             let redraw = window::Event::RedrawRequested(std::time::Instant::now());
             for event in [event, Event::Window(redraw)] {
                 let cache = self.cache.take().unwrap();
-                let mut ui = UserInterface::build(list(self.len), SIZE, cache, &mut self.renderer);
-                let _ = ui.update(
+                let mut ui = UserInterface::build(
+                    list(self.len, self.entries),
+                    SIZE,
+                    cache,
+                    &mut self.renderer,
+                );
+                let (_, statuses) = ui.update(
                     &[event],
                     mouse::Cursor::Available(self.cursor),
                     &mut self.renderer,
                     &mut clipboard::Null,
                     &mut self.messages,
                 );
+                captured |= statuses.contains(&event::Status::Captured);
                 let style = renderer::Style {
                     icon_color: Color::WHITE,
                     text_color: Color::WHITE,
@@ -451,6 +527,7 @@ mod tests {
                 ui.draw(&mut self.renderer, &Theme::dark(), &style, cursor);
                 self.cache = Some(ui.into_cache());
             }
+            captured
         }
 
         fn click(&mut self, button: mouse::Button, x: f32, y: f32) {
@@ -491,6 +568,46 @@ mod tests {
 
             window.click(Right, 100.0, 50.0);
             window.click(Left, 350.0, 350.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn escape_only_closes_a_menu_that_is_open() {
+        let key = Key::Named(Named::Escape);
+        let escape = Event::Keyboard(keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key,
+            physical_key: Physical::Code(keyboard::key::Code::Escape),
+            location: Location::Standard,
+            modifiers: Modifiers::empty(),
+            text: None,
+            repeat: false,
+        });
+        let mut window = Window::new(3).await;
+        for (button, x, item_y) in [(Right, 100.0, 65.0), (Left, 20.0, 85.0)] {
+            assert!(!window.send(escape.clone()), "{button:?}: nothing to close");
+            window.click(button, x, 50.0);
+            assert!(window.shows_item(x + 5.0, item_y), "{button:?}");
+            assert!(window.send(escape.clone()), "{button:?}");
+            assert!(!window.shows_item(x + 5.0, item_y), "{button:?}");
+        }
+        assert!(!window.send(escape));
+    }
+
+    #[tokio::test]
+    async fn menus_close_when_they_get_other_entries() {
+        let mut window = Window::new(3).await;
+        for (button, x, item_y) in [(Right, 100.0, 65.0), (Left, 20.0, 85.0)] {
+            for entries in [4, 1] {
+                window.click(button, x, 50.0);
+                assert!(window.shows_item(x + 5.0, item_y), "{button:?}");
+                window.entries = entries;
+                window.hover(x + 1.0, 50.0);
+                assert!(!window.shows_item(x + 5.0, item_y), "{button:?}");
+            }
+            window.click(button, x, 50.0);
+            assert!(window.shows_item(x + 5.0, item_y), "it opens again");
+            window.click(Left, 390.0, 390.0);
         }
     }
 
