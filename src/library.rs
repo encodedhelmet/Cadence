@@ -103,15 +103,18 @@ fn is_music(path: &Path) -> bool {
         .is_some_and(|e| EXTENSIONS.contains(&e.to_lowercase().as_str()))
 }
 
+/// A track, and what its file was like just before it was read.
+type Stamped = (Arc<Track>, Option<Stamp>);
+
 /// Reads the files on all cores, keeping their order. Those that have not changed are taken from
 /// `known` instead.
-fn read_all(files: &[PathBuf], known: &Entries) -> Vec<(Arc<Track>, Option<Stamp>)> {
+fn read_all(files: &[PathBuf], known: &Entries) -> Vec<Stamped> {
     let workers = thread::available_parallelism()
         .map_or(4, usize::from)
         .min(files.len());
     let next = AtomicUsize::new(0);
     let read = AtomicUsize::new(0);
-    let mut tracks: Vec<(usize, (Arc<Track>, Option<Stamp>))> = thread::scope(|scope| {
+    let mut tracks: Vec<(usize, Stamped)> = thread::scope(|scope| {
         let handles: Vec<_> = (0..workers)
             .map(|_| {
                 scope.spawn(|| {

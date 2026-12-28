@@ -30,6 +30,7 @@ It follows the Elm architecture:
 | `player.rs` | Audio through a GStreamer `playbin` |
 | `queue.rs` | Play order, shuffle, repeat, history. No I/O |
 | `library.rs`, `metadata.rs` | Scan the folder, read tags; search, sort and group into albums and artists |
+| `library_cache.rs` | What earlier scans read, so that a start only opens new and changed files |
 | `covers.rs` | Small covers for the rows in view, and the art of the current track |
 | `playlists.rs` | Playlists and the JSON file they are kept in |
 | `import/`, `export/` | M3U8, M3U, PLS, XSPF and WPL files |
@@ -42,7 +43,7 @@ It follows the Elm architecture:
 | `ui/lyrics.rs`, `follow.rs`, `lyric_row.rs`, `lyric_timing.rs`, `motion.rs` | Lyrics that follow the music |
 | `ui/virtual_list.rs` | A list that only builds the rows in view |
 
-Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, and saved online lyrics in `<cache dir>/com.github.encodedhelmet.Cadence/lyrics`.
+Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, and saved online lyrics in `<cache dir>/com.github.encodedhelmet.Cadence/lyrics`. The library cache is `library.json` in that cache folder.
 
 ## Things to know
 
@@ -51,6 +52,7 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 - Most lyrics only tell when a line starts. `lyrics/lines.rs` estimates when it ends, so that a long pause after it is shown as a break.
 - lofty leaves fields that it has no `ItemKey` for, such as `SYNCEDLYRICS`, out of a `Tag`. `metadata.rs` gets them back by converting the tag to its own format. Ordinary lyrics of MP3 files are `UnsyncLyrics`, not `Lyrics`.
 - lofty rejects a whole file for one malformed ID3 frame. Lyrics and covers are then read again leniently, but `metadata::read` must not do that: it falls back to GStreamer, which can read some dates that lofty would leave out.
+- The library cache only covers the user's music folder, and starts over when the version of Cadence changes. After changing `metadata::read` or `Track`, press “Scan for music” to see the effect in a build of the same version. Files without a duration are not cached, so they are tried again at each start.
 - lofty can panic on a malformed file. In `metadata.rs`, call it through `guard`, or the scan loses tracks.
 - `app/` has modules named `covers`, `lyrics` and `playlists`, like those in `src/`. In `app/mod.rs`, use the full path for the latter, such as `crate::playlists::remove`.
 - Keep slow work, such as reading files, decoding pictures and using the network, out of `update` and the views.
@@ -89,7 +91,7 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 ## Known gaps
 
 - No media keys (MPRIS), and playback is not gapless.
-- The whole folder is scanned at each start.
+- The whole folder is listed at each start, and changes made while Cadence is open only show after a scan.
 - Playlists are saved on the interface thread.
 - Search is sensitive to accents.
 - `cargo audit` reports RUSTSEC-2026-0724 in `zbus` 5, which only libcosmic can fix. Look again when updating libcosmic.

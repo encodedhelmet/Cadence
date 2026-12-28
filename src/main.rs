@@ -53,13 +53,10 @@ fn main() -> cosmic::iced::Result {
                 std::process::exit(1);
             }
         },
-        None => {
-            let dir = library::default_dir();
-            app::Flags {
-                music_dir: std::path::absolute(&dir).unwrap_or(dir),
-                open: None,
-            }
-        }
+        None => app::Flags {
+            music_dir: library::default_dir(),
+            open: None,
+        },
     };
 
     let settings = cosmic::app::Settings::default().size_limits(

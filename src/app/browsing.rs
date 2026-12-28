@@ -4,11 +4,12 @@
 
 use super::App;
 use crate::library::{self, Index, Query};
+use crate::library_cache::Cache;
 use crate::message::Message;
 use crate::model::{Page, Row, ScanStatus, SortKey, Track, TrackId};
 use crate::{fl, ui};
 use cosmic::app::Task;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The navigation bar with the space around it, and that around the content.
@@ -16,14 +17,25 @@ const NAV_WIDTH: f32 = 288.0;
 const CONTENT_MARGIN: f32 = 14.0;
 
 impl App {
-    pub(super) fn scan(&mut self) -> Task<Message> {
+    pub(super) fn cache_for(&self, dir: &Path) -> Option<Cache> {
+        let (music_dir, cache) = self.library_cache.as_ref()?;
+        (dir == music_dir).then(|| cache.clone())
+    }
+
+    /// Looks for music. Reads files again that seem unchanged only if `fresh` is set.
+    pub(super) fn scan(&mut self, fresh: bool) -> Task<Message> {
         self.state.scan = ScanStatus::Scanning;
         // Results of earlier scans no longer count.
         self.scan_request += 1;
         let request = self.scan_request;
         let dir = self.state.music_dir.clone();
+        let cache = self.cache_for(&dir);
         cosmic::task::future(async move {
-            let result = tokio::task::spawn_blocking(move || library::scan(&dir)).await;
+            let scan = move || match cache {
+                Some(cache) => library::scan_cached(&dir, &cache, fresh),
+                None => library::scan(&dir),
+            };
+            let result = tokio::task::spawn_blocking(scan).await;
             let result = result.unwrap_or_else(|why| {
                 tracing::error!(%why, "scanning");
                 Err(fl!("scan-crashed"))
@@ -32,22 +44,22 @@ impl App {
         })
     }
 
-    pub(super) fn rescan(&mut self) -> Task<Message> {
+    pub(super) fn rescan(&mut self, fresh: bool) -> Task<Message> {
         match self.state.scan {
             ScanStatus::Scanning => Task::none(),
-            _ => self.scan(),
+            _ => self.scan(fresh),
         }
     }
 
     pub(super) fn open_folder(&mut self, dir: PathBuf) -> Task<Message> {
         if dir == self.state.music_dir {
-            return self.rescan();
+            return self.rescan(false);
         }
         self.state.music_dir = dir;
         // If the new folder cannot be read, the old one must not seem to be it.
         self.state.library.clear();
         self.index = Index::default();
-        let scan = self.scan();
+        let scan = self.scan(false);
         // The open page may be about an album or artist of the old folder.
         self.open(Page::Songs);
         scan
