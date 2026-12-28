@@ -12,7 +12,6 @@ fn fixture() -> Fixture {
 
 fn drag(f: &mut Fixture, volume: f64) {
     f.send(Message::SetVolume(volume));
-    f.send(Message::VolumeReleased);
 }
 
 fn volume(f: &Fixture) -> u8 {
@@ -50,18 +49,56 @@ fn holds_the_volume_until_the_user_agrees() {
 }
 
 #[test]
-fn asks_once_the_slider_is_released() {
+fn asks_about_the_first_movement_above_the_limit() {
     let mut f = fixture();
-    f.send(Message::SetVolume(0.7));
-    f.send(Message::SetVolume(0.9));
-    assert_eq!((volume(&f), asked(&f)), (60, None));
-    f.send(Message::VolumeReleased);
-    assert_eq!(asked(&f), Some(90));
-    f.send(Message::DialogCancel);
+    for level in [0.59, 0.62, 0.9, 0.2] {
+        drag(&mut f, level);
+    }
+    assert_eq!((volume(&f), asked(&f)), (60, Some(62)));
+}
 
-    f.send(Message::SetVolume(0.9));
-    drag(&mut f, 0.5);
-    assert_eq!((volume(&f), asked(&f)), (50, None));
+/// The dialog keeps the release of the mouse button from the slider.
+#[tokio::test]
+async fn the_slider_is_let_go_when_asking() {
+    let renderer = Renderer::new(Font::default(), Pixels(14.0), Some("tiny-skia")).await;
+    let mut renderer = renderer.unwrap();
+    let mut cache = Some(Cache::new());
+    // Returns how many messages there were.
+    let mut send = |f: &mut Fixture, event: Option<mouse::Event>, x: f32| {
+        let bar = ui::footer(&f.app.state);
+        let size = Size::new(1000.0, 200.0);
+        let mut bar = UserInterface::build(bar, size, cache.take().unwrap(), &mut renderer);
+        let mut messages = Vec::new();
+        _ = bar.update(
+            &event.map(Event::Mouse).into_iter().collect::<Vec<_>>(),
+            mouse::Cursor::Available(Point::new(x, 47.0)),
+            &mut renderer,
+            &mut clipboard::Null,
+            &mut messages,
+        );
+        cache = Some(bar.into_cache());
+        let count = messages.len();
+        for message in messages {
+            f.send(message);
+        }
+        count
+    };
+    let moved = |x| {
+        let position = Point::new(x, 47.0);
+        Some(mouse::Event::CursorMoved { position })
+    };
+    let mut f = fixture();
+    let pressed = mouse::Event::ButtonPressed(mouse::Button::Left);
+    assert_eq!(send(&mut f, Some(pressed), 885.0), 1);
+    assert!(volume(&f) < 60 && asked(&f).is_none());
+    assert_eq!(send(&mut f, moved(890.0), 890.0), 1);
+    assert_eq!(send(&mut f, moved(930.0), 930.0), 1);
+    assert!(asked(&f).is_some());
+    // Drawn below the dialog, which gets the release.
+    send(&mut f, None, 930.0);
+    f.send(Message::DialogCancel);
+    assert_eq!(send(&mut f, moved(880.0), 880.0), 0);
+    assert_eq!(volume(&f), 60);
 }
 
 #[test]
@@ -75,15 +112,6 @@ fn moves_freely_above_the_limit() {
     }
     drag(&mut f, 0.8);
     assert_eq!((volume(&f), asked(&f)), (60, Some(80)));
-}
-
-#[test]
-fn asks_at_once_for_steps() {
-    let mut f = fixture();
-    f.send(Message::StepVolume(0.6));
-    assert_eq!(asked(&f), None);
-    f.send(Message::StepVolume(0.61));
-    assert_eq!((volume(&f), asked(&f)), (60, Some(61)));
 }
 
 #[test]

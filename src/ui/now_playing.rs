@@ -2,11 +2,11 @@
 
 //! The bar at the bottom of the window.
 
-use super::slider_steps::SliderSteps;
+use super::seek_steps::SeekSteps;
 use super::{artwork, ellipsized, format, icon_button, icons, subtitle, with_tooltip};
 use crate::fl;
 use crate::message::Message;
-use crate::model::{ContextPage, PlayStatus, RepeatMode, State};
+use crate::model::{ContextPage, Dialog, PlayStatus, RepeatMode, State};
 use cosmic::cosmic_theme::Layer;
 use cosmic::iced::widget::svg;
 use cosmic::iced::{Alignment, Length};
@@ -206,7 +206,7 @@ fn seek(state: &State) -> Element<'_, Message> {
             .step(0.1)
             .on_release(Message::SeekCommit)
             .name(fl!("seek"));
-            SliderSteps::new(slider, |seconds, _| Message::SeekStep(seconds)).into()
+            SeekSteps::new(slider, Message::SeekStep).into()
         }
         // There is nowhere to seek to, so show the rail alone at the slider's height.
         None => widget::container(widget::determinate_linear(0.0).width(Length::Fill))
@@ -321,13 +321,15 @@ fn volume_slider(state: &State) -> Element<'_, Message> {
     let shown = if playback.muted { 0.0 } else { playback.volume };
     let slider = widget::slider(0.0..=1.0, shown, Message::SetVolume)
         .step(0.01)
-        .on_release(Message::VolumeReleased)
         .width(Length::Fixed(VOLUME_WIDTH))
         .name(fl!("volume"));
-    let slider = SliderSteps::new(slider, |_, message| match message {
-        Message::SetVolume(volume) => Message::StepVolume(volume),
-        other => other,
-    });
+    // The dialog keeps the release of the mouse button from the slider, which would go on following
+    // the pointer afterwards. As another widget it starts anew, and forgets that it is dragged.
+    let slider: Element<_> = if matches!(state.dialog, Some(Dialog::LoudVolume(_))) {
+        widget::mouse_area(slider).into()
+    } else {
+        slider.into()
+    };
     let percent = widget::text::caption(fl!("percent", value = playback.percent()))
         .width(Length::Fixed(PERCENT_WIDTH))
         .align_x(Alignment::End);

@@ -72,8 +72,6 @@ pub struct App {
     seek_target: Option<Duration>,
     /// Counts movements of the seek slider.
     seek_revision: u64,
-    /// The percentage that the volume slider was dragged to, if the warning held it back.
-    loud_volume: Option<u8>,
     /// Counts requests for the cover of the current track.
     art_request: u64,
 
@@ -321,13 +319,7 @@ impl App {
                 self.state.lyrics.following = true;
                 self.seek(position);
             }
-            Message::SetVolume(volume) => return self.drag_volume(volume),
-            Message::VolumeReleased => self.volume_released(),
-            Message::StepVolume(volume) => {
-                let task = self.drag_volume(volume);
-                self.volume_released();
-                return task;
-            }
+            Message::SetVolume(volume) => return self.move_volume(volume),
             Message::SetVolumeWarning(on) => {
                 self.state.volume_warning.on = on;
                 return self.settings_changed();
@@ -585,7 +577,6 @@ impl App {
             going_back: None,
             seek_target: None,
             seek_revision: 0,
-            loud_volume: None,
             art_request: 0,
             in_view: 0..0,
             up_next_in_view: 0..0,

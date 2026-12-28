@@ -43,7 +43,6 @@ It follows the Elm architecture:
 | `ui/sidebar.rs` | The sidebar, and dragging playlists in it |
 | `ui/now_playing.rs`, `ui/up_next.rs` | The bar at the bottom; the panel of what plays next |
 | `ui/lyrics.rs`, `follow.rs`, `lyric_row.rs`, `lyric_timing.rs`, `motion.rs` | Lyrics that follow the music |
-| `ui/slider_steps.rs` | Tells moving a slider with the keyboard or the wheel from dragging it |
 | `app/volume.rs` | The volume, and asking before it gets loud |
 | `ui/virtual_list.rs` | A list that only builds the rows in view |
 | `ui/reorder.rs` | Dragging the rows of that list into another order |
@@ -69,7 +68,7 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 - libcosmic panics if the number of entries in an open menu changes. `VirtualList` closes the menu of a row when its `MenuKind` changes, so whatever adds or removes entries has to be in there.
 - `menu::items` needs `Copy` actions and ours carry paths, so `ui/menus.rs` builds `menu::Tree` directly.
 - The sidebar is filled by `App::rebuild_nav`. `ui/sidebar.rs` builds it in place of libcosmic's navigation bar, which cannot be arranged; compare it with libcosmic's `src/widget/nav_bar.rs` and the default `Application::nav_bar` when updating libcosmic. Each rebuild gives every entry a new ID. Entries carry a `Page`, or `NewPlaylistButton` for the button at the end. The bar keeps the focus on a clicked entry even after a rebuild removed it, and selects it again when Enter is released, so `on_nav_select` must ignore entries it does not know.
-- A modal dialog keeps the release of the mouse button from the widgets below it, so do not open one in the middle of a drag. `app/volume.rs` waits for the slider to be released.
+- A modal dialog keeps the release of the mouse button from the widgets below it. If it can open in the middle of a drag, the dragged widget has to be reset, as `volume_slider` in `ui/now_playing.rs` does.
 - The window can be as narrow as 360 px. Check new views at that width as well as wide.
 - `build.rs` generates the desktop entry and metainfo in `target/xdgen` from `resources/`.
 
