@@ -200,11 +200,19 @@ Run `just check` and `just test` before you open a pull request. GitHub Actions 
 
 ### Release a version
 
-1. Set the version in `Cargo.toml`, `packaging/rpm/cadence.spec`, `packaging/debian/changelog` and `packaging/arch/PKGBUILD`. The builds fail if these differ.
+1. Set the version in `Cargo.toml`, `packaging/rpm/cadence.spec`, `packaging/debian/changelog` and `packaging/arch/PKGBUILD`. The builds fail if these differ. Describe what is new in the changelogs of the RPM and Debian packages.
 2. Run `cargo check` to update `Cargo.lock`.
-3. Merge the change, then push a tag that is `v` followed by the version.
+3. Open a pull request, and merge it once every check has passed.
+4. Tag the merge commit with `v` followed by the version, and push the tag:
 
-GitHub Actions then builds the packages and attaches them to a new release.
+   ```sh
+   git switch main
+   git pull
+   git tag v1.2.3
+   git push origin v1.2.3
+   ```
+
+Merging alone does not publish anything. The tag makes GitHub Actions build the packages again and attach them to a new release, which takes 20 to 30 minutes. There is no file for NixOS, which uses the flake.
 
 ## License
 

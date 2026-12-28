@@ -86,7 +86,8 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 - Pin third-party GitHub actions to a commit, with the version in a comment. Dependabot updates both.
 - Never commit binaries, packages or a development environment. Packages are built by GitHub Actions and published only on the Releases page.
 - There is one RPM, built on Fedora 44. Do not add others.
-- Release only when asked. "Release a version" in `README.md` has the steps; also add a changelog entry in `packaging/debian/changelog` and `packaging/rpm/cadence.spec`. Pushing a `v*` tag publishes the release, so the version change must be merged first.
+- Release only when asked. "Release a version" in `README.md` has the steps; the changelogs are in `packaging/debian/changelog` and `packaging/rpm/cadence.spec`.
+- Merging the version change publishes nothing; only pushing a `v*` tag on its merge commit does. If the user merged it themselves, the tag is still to be pushed. A release is done once `gh release view` shows it with the Flatpak, RPM, `.deb` and Arch Linux files.
 
 ## Known gaps
 
