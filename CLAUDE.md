@@ -39,6 +39,7 @@ It follows the Elm architecture:
 | `files.rs` | Replaces a file as a whole: playlists, exports, saved lyrics and the library cache. Keeps paths in JSON |
 | `ui/mod.rs` | Entry points of the views, and shared helpers |
 | `ui/tracks.rs`, `ui/browse.rs` | Track lists; the Albums and Artists pages |
+| `ui/selection_bar.rs`, `app/selection.rs` | What can be done with the selected rows. `model::Selection` holds which these are |
 | `ui/sidebar.rs` | The sidebar, and dragging playlists in it |
 | `ui/now_playing.rs`, `ui/up_next.rs` | The bar at the bottom; the panel of what plays next |
 | `ui/lyrics.rs`, `follow.rs`, `lyric_row.rs`, `lyric_timing.rs`, `motion.rs` | Lyrics that follow the music |
@@ -59,6 +60,7 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 - Keep slow work, such as reading files, decoding pictures and using the network, out of `update` and the views.
 - Libraries can have ten thousand tracks. Use `VirtualList` for long lists, not libcosmic's own.
 - iced's image widget with `ContentFit::Cover` draws beyond its bounds. Crop pictures when loading them, as `covers.rs` does.
+- libcosmic panics if the number of entries in an open menu changes. `VirtualList` closes the menu of a row when its `MenuKind` changes, so whatever adds or removes entries has to be in there.
 - `menu::items` needs `Copy` actions and ours carry paths, so `ui/menus.rs` builds `menu::Tree` directly.
 - The sidebar is filled by `App::rebuild_nav`. `ui/sidebar.rs` builds it in place of libcosmic's navigation bar, which cannot be arranged; compare it with libcosmic's `src/widget/nav_bar.rs` and the default `Application::nav_bar` when updating libcosmic. Each rebuild gives every entry a new ID. Entries carry a `Page`, or `NewPlaylistButton` for the button at the end. The bar keeps the focus on a clicked entry even after a rebuild removed it, and selects it again when Enter is released, so `on_nav_select` must ignore entries it does not know.
 - The window can be as narrow as 360 px. Check new views at that width as well as wide.

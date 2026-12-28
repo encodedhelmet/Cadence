@@ -58,6 +58,8 @@ remove-from-queue = Remove
 remove-from-playlist = Remove
 move-up = Move up
 move-down = Move down
+selected-count = { $count } selected
+clear-selection = Clear selection
 
 # Playback
 nothing-playing = Nothing playing
@@ -200,6 +202,18 @@ toast-playlists-unreadable = The playlists could not be read. The file was kept 
 toast-playlists-unsaved = The playlists could not be saved
 toast-added = Added “{ $title }” to { $playlist }
 toast-queued = Added “{ $title }” to the queue
+toast-added-count = Added { $count ->
+    [one] { $count } track
+   *[other] { $count } tracks
+} to { $playlist }
+toast-queued-count = Added { $count ->
+    [one] { $count } track
+   *[other] { $count } tracks
+} to the queue
+toast-removed-count = Removed { $count ->
+    [one] { $count } track
+   *[other] { $count } tracks
+}
 toast-exported = Exported “{ $name }” to { $file }
 toast-exported-absolute = Exported “{ $name }” to { $file } with absolute paths, as its folder is unknown
 toast-export-failed = Could not export “{ $name }”: { $reason }

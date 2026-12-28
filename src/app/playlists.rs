@@ -10,20 +10,20 @@ use crate::{fl, import, playlists};
 use cosmic::app::Task;
 
 impl App {
-    pub(super) fn add_to_playlist(&mut self, id: PlaylistId, track: &TrackId) -> Task<Message> {
-        if !playlists::add(&mut self.state.playlists, id, track) {
+    pub(super) fn add_to_playlist(&mut self, id: PlaylistId, tracks: &[TrackId]) -> Task<Message> {
+        if !playlists::add(&mut self.state.playlists, id, tracks) {
             return Task::none();
         }
-        let title = self.track(track).display_title();
-        let name = self
-            .state
-            .playlist(id)
-            .map(|playlist| playlist.name.as_str());
-        let text = fl!(
-            "toast-added",
-            title = title,
-            playlist = name.unwrap_or_default()
-        );
+        let playlist = self.state.playlist(id);
+        let name = playlist.map(|playlist| playlist.name.as_str());
+        let name = name.unwrap_or_default();
+        let text = match tracks {
+            [track] => {
+                let title = self.track(track).display_title();
+                fl!("toast-added", title = title, playlist = name)
+            }
+            _ => fl!("toast-added-count", count = tracks.len(), playlist = name),
+        };
         Task::batch([self.playlists_changed(), self.toast(text)])
     }
 

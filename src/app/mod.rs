@@ -9,6 +9,7 @@ mod lyrics;
 mod nav;
 mod playback;
 mod playlists;
+mod selection;
 mod settings;
 #[cfg(test)]
 mod tests;
@@ -31,8 +32,8 @@ use crate::{fl, ui};
 use cosmic::app::{Core, Task};
 use cosmic::cosmic_config::{self, CosmicConfigEntry};
 use cosmic::dbus_activation;
-use cosmic::iced::keyboard::{self, Key, key::Named};
-use cosmic::iced::{Event, Subscription, event, task, window};
+use cosmic::iced::keyboard::{self, Key, Modifiers, key::Named};
+use cosmic::iced::{Event, Subscription, event, mouse, task, window};
 use cosmic::widget::{self, ContextDrawer, Toast, Toasts, about::About, nav_bar};
 use cosmic::{Application, ApplicationExt, Element};
 use std::ops::Range;
@@ -75,6 +76,10 @@ pub struct App {
     in_view: Range<usize>,
     /// The same for the list of what is up next.
     up_next_in_view: Range<usize>,
+    /// The modifier keys that are held now, whatever `State::modifiers` says.
+    modifiers: Modifiers,
+    /// Whether the left mouse button is down.
+    button_held: bool,
     scale: f32,
     /// Zero until it is known.
     window_width: f32,
@@ -187,6 +192,8 @@ impl Application for App {
             self.state.up_next_open = false;
         } else if self.state.lyrics.open {
             self.close_lyrics();
+        } else if !self.state.selection.is_empty() {
+            self.state.selection.clear();
         } else if self.state.search_active {
             self.close_search();
             self.refresh();
@@ -230,6 +237,7 @@ impl Application for App {
                 .watch_config::<Config>(APP_ID)
                 .map(|update| Message::ConfigChanged(update.config)),
             event::listen_with(rescaled),
+            event::listen_with(held),
         ];
         if self.state.dialog.is_none() {
             subscriptions.push(event::listen_with(shortcut));
@@ -270,7 +278,10 @@ impl App {
     fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
             // Playback
-            Message::PlayRow(index) => return self.play_row(index),
+            Message::PlayRow(index) => {
+                self.state.selection.set_anchor(index);
+                return self.play_row(index);
+            }
             Message::PlayAll => return self.play_all(),
             Message::ShuffleAll => {
                 self.set_shuffle(true);
@@ -329,8 +340,8 @@ impl App {
                 };
                 return self.settings_changed();
             }
-            Message::PlayNext(id) => return self.add_to_queue(id, Queue::play_next),
-            Message::Enqueue(id) => return self.add_to_queue(id, Queue::enqueue),
+            Message::PlayNext(id) => return self.add_to_queue(vec![id], Queue::play_next),
+            Message::Enqueue(id) => return self.add_to_queue(vec![id], Queue::enqueue),
             Message::ToggleUpNext => self.state.up_next_open = !self.state.up_next_open,
             Message::SkipTo(index) => {
                 if self.queue.skip_to(index) {
@@ -344,7 +355,7 @@ impl App {
                 self.queue_changed();
                 return self.settings_changed();
             }
-            Message::RemoveFromQueue(index) => return self.remove_from_queue(index),
+            Message::RemoveFromQueue(index) => return self.remove_from_queue(&[index]),
             Message::ClearQueue => {
                 self.queue.clear();
                 self.stop();
@@ -364,6 +375,7 @@ impl App {
             Message::Search(text) => {
                 self.uncover_page();
                 self.state.search = text;
+                self.state.selection.clear();
                 self.refresh();
             }
             Message::Sort(key) => return self.sort(key),
@@ -371,6 +383,23 @@ impl App {
             Message::OpenFolder(dir) => return self.open_folder(dir),
             Message::Scrolled(rows) => self.in_view = rows,
             Message::UpNextScrolled(rows) => self.up_next_in_view = rows,
+
+            // Selecting
+            Message::SelectRow(index) => self.select_row(index),
+            Message::SelectTo(index, keep) => self.select_to(index, keep),
+            Message::SelectAll => self.select_all(),
+            Message::ClearSelection => self.state.selection.clear(),
+            Message::PlaySelectedNext => {
+                return self.add_to_queue(self.selected_tracks(), Queue::play_next);
+            }
+            Message::EnqueueSelected => {
+                return self.add_to_queue(self.selected_tracks(), Queue::enqueue);
+            }
+            Message::AddSelectedToPlaylist(id) => {
+                return self.add_to_playlist(id, &self.selected_tracks());
+            }
+            Message::NewPlaylistFromSelected => return self.new_playlist_from_selected(),
+            Message::RemoveSelected => return self.remove_selected(),
 
             // Lyrics
             Message::ToggleLyrics if self.state.lyrics.open => self.close_lyrics(),
@@ -421,10 +450,10 @@ impl App {
             Message::DialogConfirm => return self.confirm_dialog(),
             Message::DialogCancel => self.state.dialog = None,
             Message::AddToPlaylist(id, track) => {
-                return self.add_to_playlist(id, &track);
+                return self.add_to_playlist(id, &[track]);
             }
             Message::RemoveFromPlaylist(id, position) => {
-                return self.edit_playlists(|all| crate::playlists::remove(all, id, position));
+                return self.edit_playlists(|all| crate::playlists::remove(all, id, &[position]));
             }
             Message::MoveInPlaylist(id, position, offset) => {
                 return self
@@ -444,6 +473,18 @@ impl App {
             Message::PlaylistsImported(result) => return self.playlists_imported(result),
 
             // Window
+            Message::ModifiersChanged(modifiers) => {
+                self.modifiers = modifiers;
+                // Letting go of the key just before the button must not turn the click into
+                // another.
+                if !self.button_held {
+                    self.state.modifiers = modifiers;
+                }
+            }
+            Message::ButtonHeld(held) => {
+                self.button_held = held;
+                self.state.modifiers = self.modifiers;
+            }
             Message::ToggleContext(page) => {
                 if self.state.context_page == page {
                     let show = !self.core.show_context();
@@ -530,6 +571,8 @@ impl App {
             art_request: 0,
             in_view: 0..0,
             up_next_in_view: 0..0,
+            modifiers: Modifiers::empty(),
+            button_held: false,
             scale: 1.0,
             window_width: 0.0,
             lyrics_request: 0,
@@ -568,6 +611,7 @@ impl App {
 fn shortcut(event: Event, status: event::Status, _window: window::Id) -> Option<Message> {
     let Event::Keyboard(keyboard::Event::KeyPressed {
         key,
+        physical_key,
         modifiers,
         repeat: false,
         ..
@@ -578,11 +622,34 @@ fn shortcut(event: Event, status: event::Status, _window: window::Id) -> Option<
     if status == event::Status::Captured {
         return None;
     }
-    let ctrl = modifiers == keyboard::Modifiers::CTRL;
+    let ctrl = modifiers == Modifiers::CTRL;
     match key.as_ref() {
         Key::Character(" ") if modifiers.is_empty() => Some(Message::PlayPause),
         Key::Named(Named::ArrowRight) if ctrl => Some(Message::Next),
         Key::Named(Named::ArrowLeft) if ctrl => Some(Message::Previous),
+        _ if ctrl && matches!(key.to_latin(physical_key), Some('a' | 'A')) => {
+            Some(Message::SelectAll)
+        }
+        _ => None,
+    }
+}
+
+/// What a click on a row depends on.
+fn held(event: Event, _status: event::Status, _window: window::Id) -> Option<Message> {
+    match event {
+        Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
+            Some(Message::ModifiersChanged(modifiers))
+        }
+        // Nothing tells when they are released after this.
+        Event::Window(window::Event::Unfocused) => {
+            Some(Message::ModifiersChanged(Modifiers::empty()))
+        }
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+            Some(Message::ButtonHeld(true))
+        }
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+            Some(Message::ButtonHeld(false))
+        }
         _ => None,
     }
 }

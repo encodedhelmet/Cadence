@@ -5,11 +5,12 @@
 use super::virtual_list::VirtualList;
 use super::{
     artwork, ellipsized, format, icon_button, icons, menus, page_padding, placeholder, row_class,
-    scroll_gutter,
+    scroll_gutter, selected_row_class, selection_bar,
 };
 use crate::fl;
 use crate::message::Message;
 use crate::model::{Page, PlayStatus, Row, SortKey, State};
+use cosmic::iced::keyboard::Modifiers;
 use cosmic::iced::widget::text::Style as TextStyle;
 use cosmic::iced::{Alignment, Length, Size};
 use cosmic::{Element, Theme, theme, widget};
@@ -86,6 +87,7 @@ fn page(state: &State, size: Size) -> Element<'_, Message> {
         let list = VirtualList::new(state.rows.len(), row_height, move |index| {
             row(state, index, columns, narrow)
         })
+        .menu_kind(|index| menus::row_kind(state, index))
         .on_scroll(Message::Scrolled);
         widget::column::with_capacity(2)
             .push_maybe((columns != Columns::Stacked).then(|| column_headings(state, columns)))
@@ -102,9 +104,11 @@ fn page(state: &State, size: Size) -> Element<'_, Message> {
             .into()
     };
 
-    widget::column::with_capacity(2)
+    widget::column::with_capacity(3)
         .push_maybe(heading(state, columns, short))
         .push(body)
+        // Below the list, so that its rows stay under the pointer.
+        .push_maybe(selection_bar::view(state))
         .spacing(if short {
             spacing.space_xxs
         } else {
@@ -417,7 +421,7 @@ fn row(state: &State, index: usize, columns: Columns, narrow: bool) -> Element<'
     };
     let length = body(track.duration.map(format::clock).unwrap_or_default());
 
-    let menu = menus::row(state, entry);
+    let menu = menus::row(state, index);
     let cover = artwork::cover(
         state.covers.get(&track.id),
         icons::TRACK,
@@ -437,9 +441,13 @@ fn row(state: &State, index: usize, columns: Columns, narrow: bool) -> Element<'
         .width(Length::Fill)
         .height(Length::Fill)
         .padding([0, spacing.space_xxs])
-        .class(row_class())
+        .class(if state.selection.contains(index) {
+            selected_row_class()
+        } else {
+            row_class()
+        })
         .selected(current)
-        .on_press_maybe(entry.available.then_some(Message::PlayRow(index)));
+        .on_press_maybe(on_press(state.modifiers, index, entry.available));
     // On top of the row's button rather than in it: buttons misplace the overlays of their content.
     let more = widget::container(menus::icon_menu(
         icons::MORE,
@@ -464,6 +472,17 @@ fn row(state: &State, index: usize, columns: Columns, narrow: bool) -> Element<'
     }
 }
 
+/// What a click on a row does. A missing file cannot be played, but it can be selected.
+fn on_press(modifiers: Modifiers, index: usize, available: bool) -> Option<Message> {
+    if modifiers.shift() {
+        Some(Message::SelectTo(index, modifiers.control()))
+    } else if modifiers.control() {
+        Some(Message::SelectRow(index))
+    } else {
+        available.then_some(Message::PlayRow(index))
+    }
+}
+
 fn is_current(state: &State, row: &Row) -> bool {
     let playback = &state.playback;
     let Some(current) = &playback.current else {
@@ -480,5 +499,33 @@ fn disabled_text(theme: &Theme) -> TextStyle {
     TextStyle {
         color: Some(theme.current_container().component.on_disabled.into()),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn modifiers_decide_what_a_click_does() {
+        let press = |modifiers, available| on_press(modifiers, 3, available);
+        let (ctrl, shift) = (Modifiers::CTRL, Modifiers::SHIFT);
+        let plain = Modifiers::empty();
+        assert!(matches!(press(plain, true), Some(Message::PlayRow(3))));
+        assert!(press(plain, false).is_none());
+        for available in [true, false] {
+            assert!(matches!(
+                press(ctrl, available),
+                Some(Message::SelectRow(3))
+            ));
+            assert!(matches!(
+                press(shift, available),
+                Some(Message::SelectTo(3, false))
+            ));
+            assert!(matches!(
+                press(ctrl | shift, available),
+                Some(Message::SelectTo(3, true))
+            ));
+        }
     }
 }

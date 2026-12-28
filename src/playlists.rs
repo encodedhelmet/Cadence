@@ -3,12 +3,13 @@
 //! The user's playlists and the file they are kept in.
 
 use crate::files::{self, StoredPath};
-use crate::model::{Playlist, PlaylistId};
+use crate::model::{Playlist, PlaylistId, TrackId};
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const VERSION: u32 = 1;
 
@@ -172,22 +173,29 @@ pub fn delete(playlists: &mut Vec<Playlist>, id: PlaylistId) -> bool {
     playlists.len() != before
 }
 
-pub fn add(playlists: &mut [Playlist], id: PlaylistId, track: &Path) -> bool {
-    let Some(playlist) = find(playlists, id) else {
-        return false;
-    };
-    playlist.tracks.push(track.to_owned());
-    true
-}
-
-pub fn remove(playlists: &mut [Playlist], id: PlaylistId, position: usize) -> bool {
+pub fn add(playlists: &mut [Playlist], id: PlaylistId, tracks: &[TrackId]) -> bool {
     match find(playlists, id) {
-        Some(playlist) if position < playlist.tracks.len() => {
-            playlist.tracks.remove(position);
+        Some(playlist) if !tracks.is_empty() => {
+            let tracks = tracks.iter().map(|track| track.to_path_buf());
+            playlist.tracks.extend(tracks);
             true
         }
         _ => false,
     }
+}
+
+/// Removes the tracks at these positions.
+pub fn remove(playlists: &mut [Playlist], id: PlaylistId, positions: &[usize]) -> bool {
+    let Some(playlist) = find(playlists, id) else {
+        return false;
+    };
+    let positions: HashSet<usize> = positions.iter().copied().collect();
+    let before = playlist.tracks.len();
+    let mut position = 0..;
+    playlist
+        .tracks
+        .retain(|_| position.next().is_none_or(|i| !positions.contains(&i)));
+    playlist.tracks.len() != before
 }
 
 /// Moves a track by `offset` places, stopping at either end.
@@ -244,6 +252,7 @@ mod tests {
     use std::ffi::OsString;
     use std::os::unix::ffi::OsStringExt;
     use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
 
     fn sample() -> Vec<Playlist> {
         let mut playlists = Vec::new();
@@ -259,7 +268,7 @@ mod tests {
         assert_eq!(store.load().unwrap(), []);
         let mut playlists = sample();
         let odd = PathBuf::from(OsString::from_vec(b"/m\xff/100% #1 \xc3\xa9.mp3".to_vec()));
-        add(&mut playlists, 1, &odd);
+        add(&mut playlists, 1, &[odd.into()]);
         store.save(&playlists).unwrap();
         assert_eq!(store.load().unwrap(), playlists);
         // Overwriting works, and no temporary file stays behind.
@@ -374,6 +383,7 @@ mod tests {
 
     #[test]
     fn editing_tracks() {
+        let track = |path: &str| TrackId::from(Path::new(path));
         let mut playlists = sample();
         let tracks = |p: &[Playlist]| -> String {
             p[0].tracks
@@ -381,8 +391,8 @@ mod tests {
                 .map(|t| t.to_string_lossy()[1..].to_owned())
                 .collect()
         };
-        assert!(remove(&mut playlists, 1, 0));
-        assert!(!remove(&mut playlists, 1, 3));
+        assert!(remove(&mut playlists, 1, &[0]));
+        assert!(!remove(&mut playlists, 1, &[3]));
         assert_eq!(tracks(&playlists), "bac");
         assert!(shift(&mut playlists, 1, 0, 1));
         assert_eq!(tracks(&playlists), "abc");
@@ -390,8 +400,12 @@ mod tests {
         assert_eq!(tracks(&playlists), "cab");
         assert!(!shift(&mut playlists, 1, 2, 1));
         assert!(!shift(&mut playlists, 1, 5, -1));
-        assert!(add(&mut playlists, 1, Path::new("/b")));
-        assert_eq!(tracks(&playlists), "cabb");
+        assert!(add(&mut playlists, 1, &["/b", "/d"].map(track)));
+        assert!(!add(&mut playlists, 1, &[]) && !add(&mut playlists, 7, &[track("/b")]));
+        assert_eq!(tracks(&playlists), "cabbd");
+        assert!(remove(&mut playlists, 1, &[4, 0, 2, 0, 9]));
+        assert!(!remove(&mut playlists, 1, &[]) && !remove(&mut playlists, 7, &[0]));
+        assert_eq!(tracks(&playlists), "ab");
         assert!(delete(&mut playlists, 1));
         assert!(!delete(&mut playlists, 1));
     }

@@ -109,6 +109,7 @@ impl App {
             _ => (self.config.sort, self.config.sort_descending),
         };
         self.state.page = page;
+        self.state.selection.clear();
         self.uncover_page();
         self.close_search();
         self.refresh();
@@ -121,6 +122,13 @@ impl App {
         if self.up_next_covers() {
             self.state.up_next_open = false;
         }
+    }
+
+    /// Whether something is shown in place of the page, or a dialog above it.
+    pub(super) fn page_covered(&self) -> bool {
+        self.state.dialog.is_some()
+            || self.state.lyrics.open
+            || (self.state.up_next_open && self.up_next_covers())
     }
 
     /// Whether the window is too narrow for what is up next to be beside the page.
@@ -144,7 +152,7 @@ impl App {
         let query = Query::new(&self.state.search);
         self.state.albums = self.index.albums(&query);
         self.state.artists = self.index.artists(&query);
-        self.state.rows = match &self.state.page {
+        let rows = match &self.state.page {
             Page::Albums | Page::Artists => Vec::new(),
             Page::Queue => self.rows(self.queue.tracks().cloned(), &query),
             Page::Playlist(id) => match self.state.playlist(*id) {
@@ -166,6 +174,12 @@ impl App {
                 })
                 .collect(),
         };
+        let same = |(a, b): (&Row, &Row)| a.position == b.position && a.track.id == b.track.id;
+        let old = &self.state.rows;
+        if rows.len() != old.len() || !rows.iter().zip(old).all(same) {
+            self.state.selection.clear();
+        }
+        self.state.rows = rows;
     }
 
     pub(super) fn rows(&self, ids: impl Iterator<Item = TrackId>, query: &Query) -> Vec<Row> {
@@ -206,6 +220,9 @@ impl App {
     }
 
     pub(super) fn close_search(&mut self) {
+        if !self.state.search.is_empty() {
+            self.state.selection.clear();
+        }
         self.state.search.clear();
         self.state.search_active = false;
     }

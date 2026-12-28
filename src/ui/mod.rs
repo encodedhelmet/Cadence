@@ -18,6 +18,7 @@ mod motion;
 mod now_playing;
 mod placeholder;
 mod seek_steps;
+mod selection_bar;
 mod settings;
 mod sidebar;
 mod tracks;
@@ -27,7 +28,7 @@ mod virtual_list;
 use crate::message::Message;
 use crate::model::{ContextPage, Page, State, Track};
 use cosmic::iced::core::text::{Ellipsize, EllipsizeHeightLimit, Wrapping};
-use cosmic::iced::{Length, Padding, Size};
+use cosmic::iced::{Background, Color, Length, Padding, Size};
 use cosmic::widget::{self, ContextDrawer, Text};
 use cosmic::{Element, Renderer, Theme, theme};
 
@@ -124,6 +125,31 @@ fn subtitle(track: &Track) -> String {
 /// The style of a list row that can be pressed.
 fn row_class() -> theme::Button {
     theme::Button::ListItem(theme::active().cosmic().corner_radii.radius_s)
+}
+
+/// The same for a selected row, whose color sets it apart from the current track.
+fn selected_row_class() -> theme::Button {
+    let style = |theme: &Theme, focused: bool, strength: f32| {
+        let cosmic = theme.cosmic();
+        let accent = Color::from(cosmic.accent.base);
+        let mut style = widget::button::Style::new();
+        // Weak enough for the text of every kind of row to be readable on it.
+        style.background = Some(Background::Color(accent.scale_alpha(strength)));
+        style.border_radius = cosmic.corner_radii.radius_s.into();
+        if focused {
+            // As libcosmic does for its own styles.
+            style.outline_width = 1.0;
+            style.outline_color = accent;
+            style.border_width = 2.0;
+        }
+        style
+    };
+    theme::Button::Custom {
+        active: Box::new(move |focused, theme| style(theme, focused, 0.25)),
+        disabled: Box::new(move |theme| style(theme, false, 0.25)),
+        hovered: Box::new(move |focused, theme| style(theme, focused, 0.35)),
+        pressed: Box::new(move |focused, theme| style(theme, focused, 0.45)),
+    }
 }
 
 /// Space around a page. The window already has a margin of its own.
