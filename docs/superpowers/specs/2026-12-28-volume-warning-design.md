@@ -11,8 +11,9 @@ how high the volume is.
 
 - Settings get a "Volume" section: "Warn about loud volume", off by default, and while that is on
   "Warn above", 60% by default, from 10% to 95% in steps of 5.
-- Raising the volume from the limit or below to above it stops at the limit and asks. "Raise"
-  goes to the level that was aimed for; "Cancel" and Escape stay at the limit.
+- Raising the volume from the limit or below to above it stops at the limit and asks
+  whether to go past it, naming the limit. "Raise" goes to the level that was aimed for; "Cancel"
+  and Escape stay at the limit.
 - When dragging, it asks once the slider is released, and not at all if it is back below the limit
   by then. Keys and the wheel ask at once.
 - Above the limit, after agreeing, the volume moves freely. It asks again after it was at the limit
