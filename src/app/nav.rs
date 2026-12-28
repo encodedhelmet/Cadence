@@ -4,9 +4,10 @@
 
 use super::App;
 use crate::fl;
-use crate::model::Page;
+use crate::model::{Page, PlaylistId};
 use crate::ui::icons;
 use cosmic::widget::icon;
+use cosmic::widget::segmented_button::{InsertPosition, ReorderEvent};
 
 /// Marks the entry of the navigation bar that creates a playlist.
 pub(super) struct NewPlaylistButton;
@@ -41,6 +42,22 @@ impl App {
             .data(NewPlaylistButton)
             .divider_above(self.state.playlists.is_empty());
         self.activate_nav();
+    }
+
+    /// Which playlist was dragged, and to which of the spaces between playlists, where 0 is above
+    /// the first. `None` if it was another entry, or if an entry is gone, as each rebuild
+    /// replaces them all.
+    pub(super) fn dropped_playlist(&self, event: ReorderEvent) -> Option<(PlaylistId, usize)> {
+        let playlist = |entry| match self.nav.data(entry) {
+            Some(Page::Playlist(id)) => Some(*id),
+            _ => None,
+        };
+        let dragged = playlist(event.dragged)?;
+        let target = self.nav.position(event.target)?;
+        let above = self.nav.iter().take(usize::from(target));
+        let gap = above.filter(|entry| playlist(*entry).is_some()).count();
+        let after = playlist(event.target).is_some() && event.position == InsertPosition::After;
+        Some((dragged, gap + usize::from(after)))
     }
 
     /// Highlights the current page, or the list it was opened from.

@@ -33,7 +33,7 @@ use cosmic::cosmic_config::{self, CosmicConfigEntry};
 use cosmic::dbus_activation;
 use cosmic::iced::keyboard::{self, Key, key::Named};
 use cosmic::iced::{Event, Subscription, event, task, window};
-use cosmic::widget::{self, ContextDrawer, Toast, Toasts, about::About, menu, nav_bar};
+use cosmic::widget::{self, ContextDrawer, Toast, Toasts, about::About, nav_bar};
 use cosmic::{Application, ApplicationExt, Element};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -140,8 +140,8 @@ impl Application for App {
         Some(&self.nav)
     }
 
-    fn nav_context_menu(&self) -> Option<Vec<menu::Tree<cosmic::Action<Message>>>> {
-        Some(ui::nav_context_menu(&self.nav))
+    fn nav_bar(&self) -> Element<'_, cosmic::Action<Message>> {
+        ui::sidebar(&self.nav, self.core.main_window_id())
     }
 
     fn on_nav_select(&mut self, id: nav_bar::Id) -> Task<Message> {
@@ -429,6 +429,15 @@ impl App {
             Message::MoveInPlaylist(id, position, offset) => {
                 return self
                     .edit_playlists(|all| crate::playlists::shift(all, id, position, offset));
+            }
+            Message::ShiftPlaylist(id, offset) => {
+                return self
+                    .edit_playlists(|all| crate::playlists::shift_playlist(all, id, offset));
+            }
+            Message::SidebarReordered(event) => {
+                if let Some((id, gap)) = self.dropped_playlist(event) {
+                    return self.edit_playlists(|all| crate::playlists::move_to(all, id, gap));
+                }
             }
             Message::PlaylistExported(name, result) => return self.playlist_exported(name, result),
             Message::ImportPlaylists => return self.import_playlists(),
