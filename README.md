@@ -130,7 +130,7 @@ flatpak override --user --filesystem=/path/to/music:ro com.github.encodedhelmet.
 
 ## Use
 
-Open Cadence from your app library. It lists the music in your XDG music folder, usually `~/Music`, and in the folders inside it. After you add files, press the **Scan for music** button in the header.
+Open Cadence from your app library. It lists the music in your XDG music folder, usually `~/Music`, and in the folders inside it. Each time it starts, it finds the files that were added, changed or deleted, and opens only those that are new or changed. While Cadence is open, press the **Scan for music** button in the header after you add files. That reads every file again.
 
 To create a playlist, choose **New playlist…** in the sidebar. To rename or delete one, right-click it there.
 

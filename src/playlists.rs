@@ -2,14 +2,12 @@
 
 //! The user's playlists and the file they are kept in.
 
-use crate::files;
+use crate::files::{self, StoredPath};
 use crate::model::{Playlist, PlaylistId};
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
-use std::ffi::OsString;
 use std::fs;
 use std::io::ErrorKind;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 const VERSION: u32 = 1;
@@ -25,32 +23,6 @@ struct Record {
     id: PlaylistId,
     name: String,
     tracks: Vec<StoredPath>,
-}
-
-/// JSON strings cannot hold file names that are not UTF-8, so those are kept as bytes.
-#[derive(Serialize, Deserialize)]
-#[serde(untagged)]
-enum StoredPath {
-    Text(String),
-    Bytes(Vec<u8>),
-}
-
-impl From<&Path> for StoredPath {
-    fn from(path: &Path) -> Self {
-        match path.to_str() {
-            Some(text) => Self::Text(text.to_owned()),
-            None => Self::Bytes(path.as_os_str().as_bytes().to_vec()),
-        }
-    }
-}
-
-impl From<StoredPath> for PathBuf {
-    fn from(path: StoredPath) -> Self {
-        match path {
-            StoredPath::Text(text) => text.into(),
-            StoredPath::Bytes(bytes) => OsString::from_vec(bytes).into(),
-        }
-    }
 }
 
 /// Reads and writes the playlist file.
@@ -240,6 +212,8 @@ pub fn shift(playlists: &mut [Playlist], id: PlaylistId, position: usize, offset
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
     use std::os::unix::fs::PermissionsExt;
 
     fn sample() -> Vec<Playlist> {

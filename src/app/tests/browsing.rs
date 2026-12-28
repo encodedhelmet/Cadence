@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::covers::Art;
+use crate::library_cache::Cache;
 
 /// Pretends to carry out the jobs that are due, and returns how many there were.
 fn covers_requested(f: &mut Fixture) -> usize {
@@ -95,4 +96,15 @@ fn up_next_stays_open_only_beside_the_page() {
         _ = f.app.on_escape();
         assert!(!f.app.state.up_next_open && !f.app.state.lyrics.open);
     }
+}
+
+#[test]
+fn only_the_music_folder_is_cached() {
+    let mut f = Fixture::new("a");
+    let other = tempfile::tempdir().unwrap();
+    assert!(f.app.cache_for(f.dir.path()).is_none());
+    let cache = Cache::new(other.path().join("library.json"));
+    f.app.library_cache = Some((f.dir.path().to_owned(), cache));
+    assert!(f.app.cache_for(f.dir.path()).is_some());
+    assert!(f.app.cache_for(other.path()).is_none());
 }

@@ -20,7 +20,8 @@ use nav::NewPlaylistButton;
 
 use crate::config::Config;
 use crate::export;
-use crate::library::Index;
+use crate::library::{self, Index};
+use crate::library_cache::Cache;
 use crate::message::Message;
 use crate::model::{DIALOG_INPUT, Dialog, Page, PlayStatus, RepeatMode, SEARCH_INPUT, State};
 use crate::player::Player;
@@ -35,6 +36,7 @@ use cosmic::iced::{Event, Subscription, event, task, window};
 use cosmic::widget::{self, ContextDrawer, Toast, Toasts, about::About, menu, nav_bar};
 use cosmic::{Application, ApplicationExt, Element};
 use std::ops::Range;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -51,6 +53,8 @@ pub struct App {
     index: Index,
     /// Counts scans of the music folder.
     scan_request: u64,
+    /// The user's music folder and what is known about it. Other folders are not cached.
+    library_cache: Option<(PathBuf, Cache)>,
     queue: Queue,
     /// `None` if GStreamer is unusable.
     player: Option<Player>,
@@ -114,6 +118,10 @@ impl Application for App {
             tracing::error!("no data directory, playlists will not be kept");
         }
         let (mut app, load) = Self::new(core, flags, store, config_file);
+        app.library_cache = dirs::cache_dir().map(|dir| {
+            let cache = Cache::new(dir.join(APP_ID).join("library.json"));
+            (library::default_dir(), cache)
+        });
         let player = match Player::new(None) {
             Ok(player) => {
                 app.set_player(player);
@@ -124,7 +132,7 @@ impl Application for App {
                 app.toast(fl!("toast-no-player", reason = why.to_string()))
             }
         };
-        let start = Task::batch([load, player, app.scan(), app.update_title()]);
+        let start = Task::batch([load, player, app.scan(false), app.update_title()]);
         (app, start)
     }
 
@@ -359,7 +367,7 @@ impl App {
                 self.refresh();
             }
             Message::Sort(key) => return self.sort(key),
-            Message::Rescan => return self.rescan(),
+            Message::Rescan => return self.rescan(true),
             Message::OpenFolder(dir) => return self.open_folder(dir),
             Message::Scrolled(rows) => self.in_view = rows,
             Message::UpNextScrolled(rows) => self.up_next_in_view = rows,
@@ -502,6 +510,7 @@ impl App {
             },
             index: Index::default(),
             scan_request: 0,
+            library_cache: None,
             queue: Queue::default(),
             player: None,
             finished: false,

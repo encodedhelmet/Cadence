@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Writing files without leaving them half written.
+//! Writing files without leaving them half written, and keeping paths in JSON.
 
+use serde::{Deserialize, Serialize};
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
-use std::path::Path;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -34,6 +37,32 @@ pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
         _ = fs::remove_file(&temporary);
     }
     written
+}
+
+/// JSON strings cannot hold file names that are not UTF-8, so those are kept as bytes.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum StoredPath {
+    Text(String),
+    Bytes(Vec<u8>),
+}
+
+impl From<&Path> for StoredPath {
+    fn from(path: &Path) -> Self {
+        match path.to_str() {
+            Some(text) => Self::Text(text.to_owned()),
+            None => Self::Bytes(path.as_os_str().as_bytes().to_vec()),
+        }
+    }
+}
+
+impl From<StoredPath> for PathBuf {
+    fn from(path: StoredPath) -> Self {
+        match path {
+            StoredPath::Text(text) => text.into(),
+            StoredPath::Bytes(bytes) => OsString::from_vec(bytes).into(),
+        }
+    }
 }
 
 #[cfg(test)]
