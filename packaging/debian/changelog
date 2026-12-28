@@ -1,3 +1,13 @@
+cadence (1.1.0-1) unstable; urgency=medium
+
+  * Start without reading every music file again, only those that are new or changed
+  * Fix the position of the last track sometimes showing on the next one
+  * Fix a cover loaded for another scale replacing the right one
+  * Keep the permissions of the playlist file when saving it
+  * Refuse to import playlists that would take hours or gigabytes to read
+
+ -- encodedhelmet <encodedhelmet@users.noreply.github.com>  Mon, 28 Dec 2026 02:23:46 +0000
+
 cadence (1.0.2-1) unstable; urgency=medium
 
   * Add a button to the sidebar that creates a playlist

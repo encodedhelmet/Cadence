@@ -1,7 +1,7 @@
 %global appid com.github.encodedhelmet.Cadence
 
 Name:           cadence
-Version:        1.0.2
+Version:        1.1.0
 Release:        1%{?dist}
 Summary:        Music player for the COSMIC desktop
 
@@ -75,6 +75,13 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{appid}.metai
 %{_metainfodir}/%{appid}.metainfo.xml
 
 %changelog
+* Mon Dec 28 2026 encodedhelmet - 1.1.0-1
+- Start without reading every music file again, only those that are new or changed
+- Fix the position of the last track sometimes showing on the next one
+- Fix a cover loaded for another scale replacing the right one
+- Keep the permissions of the playlist file when saving it
+- Refuse to import playlists that would take hours or gigabytes to read
+
 * Sun Dec 27 2026 encodedhelmet - 1.0.2-1
 - Add a button to the sidebar that creates a playlist
 - Animate the lyrics more smoothly, with light that passes over the words
