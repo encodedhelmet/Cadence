@@ -430,6 +430,10 @@ impl App {
                 return self
                     .edit_playlists(|all| crate::playlists::shift(all, id, position, offset));
             }
+            Message::ShiftPlaylist(id, offset) => {
+                return self
+                    .edit_playlists(|all| crate::playlists::shift_playlist(all, id, offset));
+            }
             Message::PlaylistExported(name, result) => return self.playlist_exported(name, result),
             Message::ImportPlaylists => return self.import_playlists(),
             Message::PlaylistsImported(result) => return self.playlists_imported(result),

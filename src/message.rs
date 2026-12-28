@@ -90,6 +90,8 @@ pub enum Message {
     RemoveFromPlaylist(PlaylistId, usize),
     /// Playlist, `Row::position`, and the offset to move by.
     MoveInPlaylist(PlaylistId, usize, i32),
+    /// Move a playlist up or down in the sidebar by this many places.
+    ShiftPlaylist(PlaylistId, i32),
     /// The playlist's name, and `None` if the user cancelled.
     PlaylistExported(String, Result<Option<Exported>, String>),
     ImportPlaylists,
