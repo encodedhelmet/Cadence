@@ -174,7 +174,7 @@ fn suggested_name(playlist: &str, format: Format) -> String {
     }
 }
 
-fn file_name(path: &Path) -> String {
+pub fn file_name(path: &Path) -> String {
     let name = path.file_name().unwrap_or_default();
     name.to_string_lossy().into_owned()
 }
@@ -250,7 +250,7 @@ fn resolve(path: &Path) -> PathBuf {
 }
 
 /// Replaces the file as a whole where that is possible, or else writes into it.
-fn write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use ErrorKind::{FileTooLarge, QuotaExceeded, StorageFull};
     match files::replace(path, bytes) {
         // Opening the file would empty it, to no avail.

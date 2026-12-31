@@ -172,6 +172,7 @@ pub enum Dialog {
     ExportPlaylist(PlaylistId, export::Options),
     /// Raise the volume to this percentage, which is above the limit of the warning.
     LoudVolume(u8),
+    ImportBackup,
 }
 
 /// One row of the visible track list.
@@ -373,6 +374,8 @@ pub struct State {
     pub lyrics: Lyrics,
     pub covers: Covers,
     pub dialog: Option<Dialog>,
+    /// Whether a backup is being exported or imported.
+    pub backup_running: bool,
     pub context_page: ContextPage,
 }
 

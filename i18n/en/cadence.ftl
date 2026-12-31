@@ -182,6 +182,27 @@ export = Export…
 save = Save
 cancel = Cancel
 
+# Backups
+backup = Backup
+backup-export = Export backup
+backup-export-description = Saves your settings and playlists in a file. Your music is not in it.
+backup-import = Import backup
+backup-import-description = Brings back the settings and playlists from such a file.
+backup-import-body = Playlists are added to yours, and your settings are replaced.
+import-choose = Import…
+# The name of the file, without its extension.
+backup-file = Cadence backup { $date }
+backup-files = Backups
+backup-unrecognised = it is not a backup from Cadence, or it is damaged
+backup-newer = it is from a newer version of Cadence
+toast-backup-exported = Saved the backup as { $file }
+toast-backup-export-failed = Could not export the backup: { $reason }
+toast-backup-imported = Imported the settings and { $playlists ->
+    [one] { $playlists } playlist
+   *[other] { $playlists } playlists
+}
+toast-backup-import-failed = Could not import the backup: { $reason }
+
 # Placeholders
 scanning-title = Scanning for music
 scanning-body = Reading the tracks in { $folder }

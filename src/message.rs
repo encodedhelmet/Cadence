@@ -2,6 +2,7 @@
 
 //! The contract between the interface, which emits these, and `app`, which handles them.
 
+use crate::backup;
 use crate::config::Config;
 use crate::covers::{Art, Loaded};
 use crate::export::{self, Exported};
@@ -126,6 +127,14 @@ pub enum Message {
     ImportPlaylists,
     /// One for each file, or none if the user cancelled.
     PlaylistsImported(Result<Vec<import::Outcome>, String>),
+
+    // Backups
+    ExportBackup,
+    ImportBackupDialog,
+    /// The name of the file, or `None` if the user cancelled.
+    BackupExported(Result<Option<String>, String>),
+    /// `None` if the user cancelled.
+    BackupImported(Result<Option<backup::Restored>, String>),
 
     // Window
     /// The modifier keys that are held now.

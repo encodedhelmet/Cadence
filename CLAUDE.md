@@ -50,9 +50,11 @@ It follows the Elm architecture:
 | `covers.rs` | Small covers for the rows in view, and the art of the current track |
 | `playlists.rs` | Playlists and the JSON file they are kept in |
 | `import/`, `export/` | M3U8, M3U, PLS, XSPF and WPL files |
+| `places.rs` | Paths in JSON that follow the music and home folder |
+| `backup.rs` | Settings and playlists in a JSON file, and back |
 | `lyrics/` | Lyrics beside the track, in its tags, saved earlier, or from LRCLIB |
 | `config.rs` | Settings, kept by cosmic-config |
-| `files.rs` | Replaces a file as a whole: playlists, exports, saved lyrics and the library cache. Keeps paths in JSON |
+| `files.rs` | Replaces a file as a whole: playlists, exports, backups, saved lyrics and the library cache. Keeps paths in JSON |
 | `ui/mod.rs` | Entry points of the views, and shared helpers |
 | `ui/tracks.rs`, `ui/browse.rs` | Track lists; the Albums and Artists pages |
 | `ui/selection_bar.rs`, `app/selection.rs` | What can be done with the selected rows. `model::Selection` holds which these are |
@@ -68,6 +70,7 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 ## Things to know
 
 - A track is identified by its absolute path (`TrackId`). Playlists may name files that no longer exist, and may hold a track more than once, so refer to entries by position.
+- In `playlists.json` and backups, paths are relative to the music folder or else the home folder where possible (`places.rs`). In memory they are always absolute. The music folder there is the user's, not one named on the command line.
 - Results can arrive late. Player events, positions included, carry a generation, and scans, lyrics and the current cover a request number; stale ones must be ignored. Do the same for new background work.
 - Most lyrics only tell when a line starts. `lyrics/lines.rs` estimates when it ends, so that a long pause after it is shown as a break.
 - lofty leaves fields that it has no `ItemKey` for, such as `SYNCEDLYRICS`, out of a `Tag`. `metadata.rs` gets them back by converting the tag to its own format. Ordinary lyrics of MP3 files are `UnsyncLyrics`, not `Lyrics`.
@@ -91,7 +94,7 @@ Playlists are in `<data dir>/com.github.encodedhelmet.Cadence/playlists.json`, a
 ## Rules for the code
 
 - Never change the user's music files.
-- Playlist files and lyrics are untrusted: parsing must not panic, hang or use much memory. The XML parser takes quadratic time for many attributes or namespaces, so `import/parse.rs` checks their number first.
+- Playlist files, backups and lyrics are untrusted: parsing must not panic, hang or use much memory. The XML parser takes quadratic time for many attributes or namespaces, so `import/parse.rs` checks their number first.
 - Write files with `files::replace`, which keeps their permissions and never leaves them half written.
 - Only LRCLIB may be contacted, only for lyrics, and only with the title, artist, album and duration of a track. The user can turn this off. Do not add other services without asking.
 - Text for the user goes in `i18n/en/cadence.ftl` and is used through `fl!()`.

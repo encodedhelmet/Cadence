@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The dialogs about playlists and loud volume.
+//! The dialogs about playlists, loud volume and backups.
 
 use crate::export::{Format, Options};
 use crate::fl;
@@ -42,6 +42,12 @@ pub fn view(state: &State) -> Option<Element<'_, Message>> {
             .primary_action(
                 widget::button::suggested(fl!("loud-volume-raise"))
                     .on_press(Message::DialogConfirm),
+            ),
+        Dialog::ImportBackup => widget::dialog()
+            .title(fl!("backup-import"))
+            .body(fl!("backup-import-body"))
+            .primary_action(
+                widget::button::suggested(fl!("import-choose")).on_press(Message::DialogConfirm),
             ),
     };
 

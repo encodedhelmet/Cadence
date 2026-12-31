@@ -224,7 +224,12 @@ impl Window {
 
     /// The playlist as it is in the file.
     fn saved(&self) -> String {
-        let mut store = Store::new(self.f.dir.path().join("playlists.json"));
+        let dir = self.f.dir.path();
+        let places = Places {
+            music: dir.to_owned(),
+            home: None,
+        };
+        let mut store = Store::new(dir.join("playlists.json"), places);
         let tracks = &store.load().unwrap()[0].tracks;
         let names = tracks.iter().filter_map(|path| path.file_stem());
         names.map(|name| name.to_string_lossy()).collect()

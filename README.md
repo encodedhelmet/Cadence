@@ -12,6 +12,7 @@ A music player for the [COSMIC](https://system76.com/cosmic) desktop, written in
 - **Volume:** see it as a percentage. If you turn on the warning in the settings, Cadence asks before you raise the volume above a limit, 60% unless you change it.
 - **Lyrics:** read along in time with the music, word by word where the lyrics have times for words. Dots count down long pauses. They come from your files or are looked up online.
 - **Playlists:** create, import and export them. Drag them into order in the sidebar, and drag the tracks within them. Cadence reads and writes M3U8, M3U, PLS, XSPF and WPL files, and matches imported tracks to your library.
+- **Backup:** export your settings and playlists to a file, and import it on this or another computer.
 - **Selection:** select several tracks to queue them, add them to a playlist or remove them together.
 - **Track details:** see the tags, codec, bitrate, sample rate, file location and more.
 - **Formats:** play FLAC, MP3, Opus, Vorbis, AAC, WAV and others, depending on your GStreamer plugins.
@@ -139,6 +140,10 @@ To create a playlist, choose **New playlist…** in the sidebar. To rename or de
 To select tracks, hold <kbd>Ctrl</kbd> and click them, or hold <kbd>Shift</kbd> and click to select all from the last clicked track to this one. With both keys, that range is added to the selection. <kbd>Ctrl</kbd>+<kbd>A</kbd> selects the whole list, and <kbd>Escape</kbd> clears the selection. The bar below the list, and the menu of any selected track, act on all of them. A click without these keys plays the track.
 
 To arrange a playlist, drag its tracks up or down. A line shows where they will land, and the list scrolls when you get near its edges. Dragging a selected track moves all selected ones. <kbd>Escape</kbd> cancels. **Move up** and **Move down** in the menu of a track do the same step by step. Neither works while you search.
+
+To back up your settings and playlists, or take them to another computer, open **Settings** and choose **Export…** under **Backup**. To bring them back, choose **Import…** there. Playlists are added to those you have, and your settings are replaced, though the volume is never raised.
+
+Your music is not in the backup, so copy that yourself. Playlists remember where songs are within your music folder, or else within your home folder, so they still work if either folder moves. The songs have to keep their places inside it.
 
 To play another folder, name it on the command line:
 
