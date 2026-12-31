@@ -16,6 +16,12 @@
         default = nixpkgs.legacyPackages.${system}.callPackage ./nix/package.nix { };
       });
 
+      devShells = forAllSystems (system: {
+        default = nixpkgs.legacyPackages.${system}.callPackage ./nix/shell.nix {
+          cadence = self.packages.${system}.default;
+        };
+      });
+
       overlays.default = final: _prev: {
         cadence = final.callPackage ./nix/package.nix { };
       };
