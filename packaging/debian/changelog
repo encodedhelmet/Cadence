@@ -1,3 +1,11 @@
+cadence (1.1.2-1) unstable; urgency=medium
+
+  * Show the volume as a percentage, and optionally ask before it gets loud
+  * Export the settings and playlists to a backup file, and import them again
+  * Keep playlists working when the home or music folder is elsewhere. Earlier versions cannot read them afterwards
+
+ -- encodedhelmet <encodedhelmet@users.noreply.github.com>  Thu, 31 Dec 2026 06:16:49 +0000
+
 cadence (1.1.1-1) unstable; urgency=medium
 
   * Select several tracks at once, to queue them, add them to a playlist or remove them together
