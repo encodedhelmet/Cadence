@@ -53,20 +53,13 @@ fn lyrics(state: &State) -> Element<'_, Message> {
 }
 
 fn backup(state: &State) -> Element<'_, Message> {
-    let export = state
-        .can_export_backup()
-        .then_some(Message::ExportBackupDialog);
+    let export = (!state.backup_running).then_some(Message::ExportBackup);
     let import = (!state.backup_running).then_some(Message::ImportBackupDialog);
-    let description = if state.backup_running {
-        fl!("backup-running")
-    } else {
-        fl!("backup-export-description")
-    };
     widget::settings::section()
         .title(fl!("backup"))
         .add(
             widget::settings::item::builder(fl!("backup-export"))
-                .description(description)
+                .description(fl!("backup-export-description"))
                 .control(widget::button::standard(fl!("export")).on_press_maybe(export)),
         )
         .add(

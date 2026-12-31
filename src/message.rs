@@ -129,12 +129,10 @@ pub enum Message {
     PlaylistsImported(Result<Vec<import::Outcome>, String>),
 
     // Backups
-    ExportBackupDialog,
+    ExportBackup,
     ImportBackupDialog,
-    /// Whether to include the music in the backup.
-    DialogBackupMusic(bool),
-    /// `None` if the user cancelled.
-    BackupExported(Result<Option<backup::Exported>, String>),
+    /// The name of the file, or `None` if the user cancelled.
+    BackupExported(Result<Option<String>, String>),
     /// `None` if the user cancelled.
     BackupImported(Result<Option<backup::Restored>, String>),
 

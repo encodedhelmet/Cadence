@@ -56,7 +56,11 @@ impl Fixture {
             music_dir: dir.to_owned(),
             open: None,
         };
-        let store = Store::new(dir.join("playlists.json"));
+        let places = Places {
+            music: dir.to_owned(),
+            home: None,
+        };
+        let store = Store::new(dir.join("playlists.json"), places);
         let (mut app, _) = App::new(Core::default(), flags, Some(store), None);
         app.set_player(silent_player());
         _ = app.update(Message::LibraryLoaded(0, library::scan(dir)));

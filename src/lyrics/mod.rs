@@ -177,9 +177,6 @@ fn better(first: Option<Lyrics>, second: Option<Lyrics>) -> Option<Lyrics> {
     }
 }
 
-/// Extensions of lyrics files beside a track.
-pub const EXTENSIONS: [&str; 2] = ["lrc", "LRC"];
-
 /// The lyrics beside a track or in its tags.
 fn local(track: &Path, duration: Option<Duration>) -> Option<Lyrics> {
     let parse = |text: &str| {
@@ -189,7 +186,7 @@ fn local(track: &Path, duration: Option<Duration>) -> Option<Lyrics> {
             lines,
         })
     };
-    let beside = EXTENSIONS
+    let beside = ["lrc", "LRC"]
         .into_iter()
         .find_map(|extension| parse(&read(&track.with_extension(extension))?));
     if beside

@@ -154,7 +154,7 @@ fn settle(path: PathBuf, format: Format) -> Settled {
 }
 
 /// A file name for a playlist, which any file system accepts.
-pub fn suggested_name(playlist: &str, format: Format) -> String {
+fn suggested_name(playlist: &str, format: Format) -> String {
     let safe = |c: char| {
         if c.is_control() || r#"/\:*?"<>|"#.contains(c) {
             '_'
@@ -250,7 +250,7 @@ fn resolve(path: &Path) -> PathBuf {
 }
 
 /// Replaces the file as a whole where that is possible, or else writes into it.
-fn write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use ErrorKind::{FileTooLarge, QuotaExceeded, StorageFull};
     match files::replace(path, bytes) {
         // Opening the file would empty it, to no avail.

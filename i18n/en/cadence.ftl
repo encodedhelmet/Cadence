@@ -145,7 +145,6 @@ file-size = Size
 file-path = Location
 size-kilobytes = { $size } kB
 size-megabytes = { $size } MB
-size-gigabytes = { $size } GB
 
 # Playlists
 new-playlist = New playlist…
@@ -186,38 +185,21 @@ cancel = Cancel
 # Backups
 backup = Backup
 backup-export = Export backup
-backup-export-description = Saves your settings and playlists in a .zip file, with your music if you like.
+backup-export-description = Saves your settings and playlists in a file. Your music is not in it.
 backup-import = Import backup
-backup-import-description = Brings back what an exported .zip file has.
-backup-running = At work. This can take a while with music.
-backup-music = Include music files
-backup-music-on = Adds { $count ->
-    [one] { $count } song
-   *[other] { $count } songs
-}, { $size }, with the covers and lyrics beside them. This can take a while.
-backup-music-off = Only your settings and playlists are saved.
-backup-import-body = Playlists are added to yours, and your settings are replaced. Songs, with their covers and lyrics, go to { $folder }, where no file is overwritten.
+backup-import-description = Brings back the settings and playlists from such a file.
+backup-import-body = Playlists are added to yours, and your settings are replaced.
 import-choose = Import…
 # The name of the file, without its extension.
 backup-file = Cadence backup { $date }
 backup-files = Backups
 backup-unrecognised = it is not a backup from Cadence, or it is damaged
 backup-newer = it is from a newer version of Cadence
-toast-backup-exported = Saved the backup as { $file }{ $skipped ->
-    [0] { "" }
-    [one] , without { $skipped } file that could not be read
-   *[other] , without { $skipped } files that could not be read
-}
+toast-backup-exported = Saved the backup as { $file }
 toast-backup-export-failed = Could not export the backup: { $reason }
-toast-backup-imported = Imported the settings, { $playlists ->
+toast-backup-imported = Imported the settings and { $playlists ->
     [one] { $playlists } playlist
    *[other] { $playlists } playlists
-} and { $songs ->
-    [one] { $songs } song
-   *[other] { $songs } songs
-}{ $failed ->
-    [0] { "" }
-   *[other] , { $failed } could not be copied
 }
 toast-backup-import-failed = Could not import the backup: { $reason }
 

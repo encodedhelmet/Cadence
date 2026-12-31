@@ -3,26 +3,21 @@
 //! Exporting everything to a backup, and importing one.
 
 use super::App;
-use crate::backup::{self, Contents, Exported, Restored};
+use crate::backup::{self, Restored};
 use crate::message::Message;
 use crate::{fl, playlists};
 use cosmic::app::Task;
 
 impl App {
-    pub(super) fn export_backup(&mut self, include_music: bool) -> Task<Message> {
-        if !self.state.can_export_backup() {
+    pub(super) fn export_backup(&mut self) -> Task<Message> {
+        if self.state.backup_running {
             return Task::none();
         }
         self.state.backup_running = true;
-        let contents = Contents {
-            config: self.config.clone(),
-            playlists: self.state.playlists.clone(),
-            library: self.state.library.clone(),
-            music_dir: self.state.music_dir.clone(),
-            include_music,
-        };
+        let config = self.config.clone();
+        let playlists = self.state.playlists.clone();
         cosmic::task::future(async move {
-            let result = backup::export(contents).await;
+            let result = backup::export(config, playlists).await;
             Message::BackupExported(result.map_err(|why| {
                 tracing::error!(error = format!("{why:#}"), "exporting a backup");
                 why.to_string()
@@ -32,16 +27,12 @@ impl App {
 
     pub(super) fn backup_exported(
         &mut self,
-        result: Result<Option<Exported>, String>,
+        result: Result<Option<String>, String>,
     ) -> Task<Message> {
         self.state.backup_running = false;
         self.toast(match result {
             Ok(None) => return Task::none(),
-            Ok(Some(exported)) => fl!(
-                "toast-backup-exported",
-                file = exported.file,
-                skipped = exported.skipped
-            ),
+            Ok(Some(file)) => fl!("toast-backup-exported", file = file),
             Err(why) => fl!("toast-backup-export-failed", reason = why),
         })
     }
@@ -51,9 +42,8 @@ impl App {
             return Task::none();
         }
         self.state.backup_running = true;
-        let music_dir = self.state.music_dir.clone();
         cosmic::task::future(async move {
-            let result = backup::import(music_dir).await;
+            let result = backup::import().await;
             Message::BackupImported(result.map_err(|why| {
                 tracing::error!(error = format!("{why:#}"), "importing a backup");
                 why.to_string()
@@ -93,16 +83,7 @@ impl App {
         if added > 0 {
             tasks.push(self.playlists_changed());
         }
-        if restored.copied + restored.extras > 0 {
-            // Even if a scan is under way, as that may have passed the new files already.
-            tasks.push(self.scan(false));
-        }
-        tasks.push(self.toast(fl!(
-            "toast-backup-imported",
-            playlists = added,
-            songs = restored.copied,
-            failed = restored.failed
-        )));
+        tasks.push(self.toast(fl!("toast-backup-imported", playlists = added)));
         Task::batch(tasks)
     }
 }

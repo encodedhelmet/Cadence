@@ -2,8 +2,9 @@
 
 //! The user's playlists and the file they are kept in.
 
-use crate::files::{self, StoredPath};
+use crate::files;
 use crate::model::{Playlist, PlaylistId, TrackId};
+use crate::places::{Places, PortablePath};
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
@@ -11,7 +12,8 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 
-const VERSION: u32 = 1;
+/// Version 1 had all paths as they were on this computer.
+const VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 struct Document {
@@ -23,21 +25,23 @@ struct Document {
 struct Record {
     id: PlaylistId,
     name: String,
-    tracks: Vec<StoredPath>,
+    tracks: Vec<PortablePath>,
 }
 
 /// Reads and writes the playlist file.
 #[derive(Debug)]
 pub struct Store {
     path: PathBuf,
+    places: Places,
     /// Set when the existing file could be neither read nor moved aside.
     read_only: bool,
 }
 
 impl Store {
-    pub fn new(path: PathBuf) -> Self {
+    pub fn new(path: PathBuf, places: Places) -> Self {
         Self {
             path,
+            places,
             read_only: false,
         }
     }
@@ -45,8 +49,16 @@ impl Store {
     /// Reads the playlists. If the file is unusable it is moved aside, and the error says so.
     pub fn load(&mut self) -> Result<Vec<Playlist>, anyhow::Error> {
         let error = match fs::read(&self.path) {
-            Ok(bytes) => match parse(&bytes) {
-                Ok(playlists) => return Ok(playlists),
+            Ok(bytes) => match parse(&bytes, &self.places) {
+                Ok((version, playlists)) => {
+                    // At once, as the folders may change before the playlists do.
+                    if version < VERSION
+                        && let Err(why) = self.save(&playlists)
+                    {
+                        tracing::warn!(error = format!("{why:#}"), "converting the playlists");
+                    }
+                    return Ok(playlists);
+                }
                 Err(why) => why,
             },
             Err(why) if why.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
@@ -73,7 +85,7 @@ impl Store {
                 .map(|p| Record {
                     id: p.id,
                     name: p.name.clone(),
-                    tracks: p.tracks.iter().map(|t| t.as_path().into()).collect(),
+                    tracks: p.tracks.iter().map(|t| self.places.store(t)).collect(),
                 })
                 .collect(),
         };
@@ -93,7 +105,8 @@ impl Store {
     }
 }
 
-fn parse(bytes: &[u8]) -> anyhow::Result<Vec<Playlist>> {
+/// Returns the version of the file as well.
+fn parse(bytes: &[u8], places: &Places) -> anyhow::Result<(u32, Vec<Playlist>)> {
     let document: Document = serde_json::from_slice(bytes)?;
     if document.version > VERSION {
         bail!("written by a newer version");
@@ -105,13 +118,15 @@ fn parse(bytes: &[u8]) -> anyhow::Result<Vec<Playlist>> {
         } else {
             record.id
         };
+        let tracks = record.tracks.into_iter();
+        let tracks = tracks.map(|track| places.resolve(track).context("no home directory"));
         playlists.push(Playlist {
             id,
             name: record.name,
-            tracks: record.tracks.into_iter().map(Into::into).collect(),
+            tracks: tracks.collect::<Result<_, _>>()?,
         });
     }
-    Ok(playlists)
+    Ok((document.version, playlists))
 }
 
 fn free_id(playlists: &[Playlist]) -> PlaylistId {
@@ -297,6 +312,32 @@ mod tests {
         playlists
     }
 
+    fn places(home: &str) -> Places {
+        Places {
+            music: Path::new(home).join("Music"),
+            home: Some(home.into()),
+        }
+    }
+
+    #[test]
+    fn playlists_follow_the_home_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("playlists.json");
+        // From an earlier version. Reading it is enough to convert it.
+        let json = r#"{"version":1,"playlists":[{"id":1,"name":"Mix","tracks":
+            ["/home/a/Music/1.mp3","/home/a/2.mp3","/disk/3.mp3"]}]}"#;
+        fs::write(&path, json).unwrap();
+        let load = |home| {
+            let mut store = Store::new(path.clone(), places(home));
+            store.load().unwrap().remove(0).tracks
+        };
+        let paths = |paths: [&str; 3]| paths.map(PathBuf::from).to_vec();
+        let old = paths(["/home/a/Music/1.mp3", "/home/a/2.mp3", "/disk/3.mp3"]);
+        let new = paths(["/home/b/Music/1.mp3", "/home/b/2.mp3", "/disk/3.mp3"]);
+        assert_eq!(load("/home/a"), old);
+        assert_eq!(load("/home/b"), new);
+    }
+
     #[test]
     fn tracks_are_moved_together() {
         // The positions, the gap, and what "abcdef" becomes if it changes.
@@ -354,7 +395,7 @@ mod tests {
     #[test]
     fn round_trip_with_odd_names() {
         let dir = tempfile::tempdir().unwrap();
-        let mut store = Store::new(dir.path().join("sub/playlists.json"));
+        let mut store = Store::new(dir.path().join("sub/playlists.json"), places("/home"));
         assert_eq!(store.load().unwrap(), []);
         let mut playlists = sample();
         let odd = PathBuf::from(OsString::from_vec(b"/m\xff/100% #1 \xc3\xa9.mp3".to_vec()));
@@ -370,7 +411,7 @@ mod tests {
     fn saving_keeps_the_file_private() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("playlists.json");
-        let store = Store::new(path.clone());
+        let store = Store::new(path.clone(), places("/home"));
         store.save(&sample()).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         store.save(&sample()).unwrap();
@@ -385,7 +426,7 @@ mod tests {
         for n in 1..=2 {
             let content = format!("{{ broken {n}");
             fs::write(&path, &content).unwrap();
-            let mut store = Store::new(path.clone());
+            let mut store = Store::new(path.clone(), places("/home"));
             assert!(store.load().is_err());
             let backup = dir.path().join(format!("playlists.json.bak{n}"));
             assert_eq!(fs::read_to_string(backup).unwrap(), content);
@@ -400,7 +441,7 @@ mod tests {
         let path = dir.path().join("playlists.json");
         for content in [r#"{"version":99,"playlists":[]}"#, "[]", ""] {
             fs::write(&path, content).unwrap();
-            assert!(Store::new(path.clone()).load().is_err());
+            assert!(Store::new(path.clone(), places("/home")).load().is_err());
             assert!(!path.exists());
         }
     }
@@ -409,7 +450,7 @@ mod tests {
     fn duplicate_ids_are_repaired() {
         let json = br#"{"version":1,"playlists":[
             {"id":1,"name":"a","tracks":[]},{"id":1,"name":"b","tracks":[]}]}"#;
-        let playlists = parse(json).unwrap();
+        let (_, playlists) = parse(json, &places("/home")).unwrap();
         assert_ne!(playlists[0].id, playlists[1].id);
     }
 

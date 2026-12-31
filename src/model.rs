@@ -172,8 +172,6 @@ pub enum Dialog {
     ExportPlaylist(PlaylistId, export::Options),
     /// Raise the volume to this percentage, which is above the limit of the warning.
     LoudVolume(u8),
-    /// Export everything, and whether to include the music.
-    ExportBackup(bool),
     ImportBackup,
 }
 
@@ -399,11 +397,6 @@ impl State {
                 Page::Albums | Page::Artists => !self.library.is_empty(),
                 _ => self.rows.iter().any(|row| row.available),
             }
-    }
-
-    /// Whether a backup can be exported. During a scan, the library may lack songs.
-    pub fn can_export_backup(&self) -> bool {
-        !self.backup_running && self.scan != ScanStatus::Scanning
     }
 
     /// To be called when the rows change, or what they are about.

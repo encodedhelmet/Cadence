@@ -339,37 +339,30 @@ pub fn lyrics(path: &Path) -> Vec<String> {
 
 /// The cover images in a directory, the best first. Each is only read when it is reached.
 pub fn folder_art(dir: &Path) -> impl Iterator<Item = Vec<u8>> + use<> {
-    let files = folder_art_files(dir).into_iter();
-    files.filter_map(|path| fs::read(&path).ok().filter(|bytes| !bytes.is_empty()))
-}
-
-/// The files of these images.
-pub fn folder_art_files(dir: &Path) -> Vec<PathBuf> {
-    let mut candidates: Vec<_> = fs::read_dir(dir)
+    const STEMS: [&str; 3] = ["cover", "folder", "front"];
+    const EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
+    let mut candidates: Vec<(usize, usize, PathBuf)> = fs::read_dir(dir)
         .into_iter()
         .flatten()
         .filter_map(|entry| {
             let path = entry.ok()?.path();
-            Some((folder_art_rank(&path)?, path))
+            let stem = path.file_stem()?.to_str()?.to_lowercase();
+            let extension = path.extension()?.to_str()?.to_lowercase();
+            Some((
+                STEMS.iter().position(|s| *s == stem)?,
+                EXTENSIONS.iter().position(|e| *e == extension)?,
+                path,
+            ))
         })
         .collect();
     candidates.sort();
-    let files = candidates.into_iter().map(|(_, path)| path);
-    files
-        .filter(|path| fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= MAX_ART_SIZE))
-        .collect()
-}
-
-/// How good a cover image is, going by its name. Lower is better, and `None` is no cover.
-pub fn folder_art_rank(path: &Path) -> Option<(usize, usize)> {
-    const STEMS: [&str; 3] = ["cover", "folder", "front"];
-    const EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
-    let stem = path.file_stem()?.to_str()?.to_lowercase();
-    let extension = path.extension()?.to_str()?.to_lowercase();
-    Some((
-        STEMS.iter().position(|s| *s == stem)?,
-        EXTENSIONS.iter().position(|e| *e == extension)?,
-    ))
+    candidates.into_iter().filter_map(|(_, _, path)| {
+        let metadata = fs::metadata(&path).ok()?;
+        if !metadata.is_file() || metadata.len() > MAX_ART_SIZE {
+            return None;
+        }
+        fs::read(&path).ok().filter(|bytes| !bytes.is_empty())
+    })
 }
 
 #[cfg(test)]

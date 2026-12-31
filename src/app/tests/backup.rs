@@ -16,9 +16,6 @@ fn restored(f: &Fixture) -> Restored {
             ..Config::default()
         },
         playlists: vec![("Mix".into(), tracks.into())],
-        copied: 0,
-        extras: 0,
-        failed: 0,
     }
 }
 
@@ -63,25 +60,9 @@ fn an_imported_playlist_is_not_added_twice() {
 }
 
 #[test]
-fn new_songs_are_looked_for() {
-    let mut f = Fixture::new("a");
-    let request = f.app.scan_request;
-    f.send(Message::BackupImported(Ok(Some(restored(&f)))));
-    assert_eq!(f.app.scan_request, request);
-    f.send(Message::BackupImported(Ok(Some(Restored {
-        copied: 1,
-        ..restored(&f)
-    }))));
-    assert_eq!(f.app.scan_request, request + 1);
-}
-
-#[test]
 fn one_backup_at_a_time() {
     let mut f = Fixture::new("a");
-    f.send(Message::ExportBackupDialog);
-    f.send(Message::DialogBackupMusic(true));
-    assert_eq!(f.app.state.dialog, Some(Dialog::ExportBackup(true)));
-    f.send(Message::DialogConfirm);
+    f.send(Message::ExportBackup);
     assert!(f.app.state.backup_running);
     f.send(Message::ImportBackupDialog);
     assert!(f.app.state.dialog.is_none());
@@ -91,17 +72,4 @@ fn one_backup_at_a_time() {
     f.send(Message::BackupImported(Ok(None)));
     f.send(Message::BackupImported(Err("no".into())));
     assert_eq!(f.app.config, before);
-}
-
-#[test]
-fn exporting_waits_for_the_scan() {
-    let mut f = Fixture::new("a");
-    f.send(Message::Rescan);
-    f.send(Message::ExportBackupDialog);
-    assert!(f.app.state.dialog.is_none());
-    let request = f.app.scan_request;
-    let tracks = library::scan(f.dir.path());
-    f.send(Message::LibraryLoaded(request, tracks));
-    f.send(Message::ExportBackupDialog);
-    assert!(f.app.state.dialog.is_some());
 }

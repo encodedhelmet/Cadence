@@ -16,6 +16,7 @@ mod lyrics;
 mod message;
 mod metadata;
 mod model;
+mod places;
 mod player;
 mod playlists;
 mod queue;

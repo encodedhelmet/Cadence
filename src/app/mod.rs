@@ -29,6 +29,7 @@ use crate::message::Message;
 use crate::model::{
     DIALOG_INPUT, Dialog, Page, PlayStatus, RepeatMode, SEARCH_INPUT, State, VolumeWarning,
 };
+use crate::places::Places;
 use crate::player::Player;
 use crate::playlists::Store;
 use crate::queue::Queue;
@@ -122,7 +123,10 @@ impl Application for App {
         let config_file = cosmic_config::Config::new(APP_ID, Config::VERSION)
             .inspect_err(|why| tracing::error!(%why, "settings will not be kept"))
             .ok();
-        let store = dirs::data_dir().map(|dir| Store::new(dir.join(APP_ID).join("playlists.json")));
+        let store = dirs::data_dir().map(|dir| {
+            let path = dir.join(APP_ID).join("playlists.json");
+            Store::new(path, Places::of_user())
+        });
         if store.is_none() {
             tracing::error!("no data directory, playlists will not be kept");
         }
@@ -483,18 +487,11 @@ impl App {
             Message::PlaylistsImported(result) => return self.playlists_imported(result),
 
             // Backups
-            Message::ExportBackupDialog if self.state.can_export_backup() => {
-                self.state.dialog = Some(Dialog::ExportBackup(false));
-            }
+            Message::ExportBackup => return self.export_backup(),
             Message::ImportBackupDialog if !self.state.backup_running => {
                 self.state.dialog = Some(Dialog::ImportBackup);
             }
-            Message::ExportBackupDialog | Message::ImportBackupDialog => (),
-            Message::DialogBackupMusic(include) => {
-                if let Some(Dialog::ExportBackup(include_music)) = &mut self.state.dialog {
-                    *include_music = include;
-                }
-            }
+            Message::ImportBackupDialog => (),
             Message::BackupExported(result) => return self.backup_exported(result),
             Message::BackupImported(result) => return self.backup_imported(result),
 
