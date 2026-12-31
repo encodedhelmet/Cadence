@@ -173,7 +173,9 @@ rustup default stable
 
 Debian and Ubuntu do not package the COSMIC icon theme, so a plain build has no button icons there. [Build the `.deb`](#build-the-packages) instead, which includes them.
 
-Then build and install:
+On NixOS, or anywhere else with Nix and flakes enabled, the [development shell](#development-shell) has all of this.
+
+Then build and install, except on NixOS, where you [add the flake](#nixos) instead:
 
 ```sh
 git clone https://github.com/encodedhelmet/Cadence.git
@@ -201,6 +203,18 @@ To run Cadence without installing it, use `just run`, or `just run ~/other-music
 A `.deb` or RPM runs on the release that it was built on and on later ones. The released `.deb` is built on Ubuntu 24.04, and the RPM on Fedora 44.
 
 ## Contribute
+
+### Development shell
+
+With Nix and flakes enabled, this opens a shell with Rust, just, rust-analyzer and the libraries:
+
+```sh
+nix develop
+```
+
+To run a single command in it, use `nix develop -c just run`, for example.
+
+### Check your changes
 
 Run `just check` and `just test` before you open a pull request. GitHub Actions runs both and builds every package.
 

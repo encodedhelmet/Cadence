@@ -2,7 +2,23 @@
 
 A music player for the COSMIC desktop, written in Rust with libcosmic (iced) and GStreamer. It plays the user's music folder, or a folder named on the command line, and follows the COSMIC theme. The app ID is `com.github.encodedhelmet.Cadence`, the license GPL-3.0-only. `README.md` covers features, installation, build dependencies and packaging commands.
 
+## Development environment
+
+The tools and libraries come from the dev shell of `flake.nix`, defined in `nix/shell.nix`. Do not use toolbox or install anything on the system. Outside the shell there is no `cargo` or `just`, so run every command below through it:
+
+```sh
+nix develop -c just check
+```
+
+- The shell takes its libraries and GStreamer plugins from `nix/package.nix`. Add those that Cadence needs there, and tools that only development needs to `nix/shell.nix`.
+- Nix only sees files that git tracks, so `git add` a new file before using it in the flake.
+- `flake.lock` pins the versions, Rust's included. `nix flake update` changes them for the Nix package too, so do that on a branch of its own.
+- CI checks with the Rust of Fedora, which can be another version, so its lints can differ.
+- The shell has no tools for the Flatpak, RPM, Debian and Arch packages. GitHub Actions builds these.
+
 ## Commands
+
+Inside the dev shell:
 
 ```sh
 just build-debug      # debug build
