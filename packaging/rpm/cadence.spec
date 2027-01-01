@@ -1,7 +1,7 @@
 %global appid com.github.encodedhelmet.Cadence
 
 Name:           cadence
-Version:        1.1.1
+Version:        1.1.2
 Release:        1%{?dist}
 Summary:        Music player for the COSMIC desktop
 
@@ -75,6 +75,11 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{appid}.metai
 %{_metainfodir}/%{appid}.metainfo.xml
 
 %changelog
+* Thu Dec 31 2026 encodedhelmet - 1.1.2-1
+- Show the volume as a percentage, and optionally ask before it gets loud
+- Export the settings and playlists to a backup file, and import them again
+- Keep playlists working when the home or music folder is elsewhere. Earlier versions cannot read them afterwards
+
 * Mon Dec 28 2026 encodedhelmet - 1.1.1-1
 - Select several tracks at once, to queue them, add them to a playlist or remove them together
 - Drag tracks into order in playlists
