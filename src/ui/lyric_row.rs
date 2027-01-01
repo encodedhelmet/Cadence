@@ -29,7 +29,7 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 /// The size of a row that is not being sung, as a part of its full size.
-const SMALL: f32 = 0.84;
+pub const SMALL: f32 = 0.84;
 /// How visible words of the current line are before they are sung.
 pub const COMING: f32 = 0.54;
 /// A line that has been sung steps back more slowly than the next one, which moves with the view,
@@ -45,9 +45,9 @@ const EDGE: f32 = 1.4;
 const EDGE_STEP: f32 = 4.0;
 const SHADES: f32 = 32.0;
 /// Lines of text fade out over this distance to the edges of the view, but at most this part of it.
-const FADE: f32 = 56.0;
-const LARGEST_FADE: f32 = 0.2;
-const LINE_HEIGHT: f32 = 1.25;
+pub const FADE: f32 = 56.0;
+pub const LARGEST_FADE: f32 = 0.2;
+pub const LINE_HEIGHT: f32 = 1.25;
 /// For the dots of a break, as parts of the text size.
 const DOT: f32 = 0.34;
 const DOT_GAP: f32 = 0.26;
@@ -279,7 +279,7 @@ fn dot(index: usize, time: &Range<Duration>, position: f32) -> (f32, f32) {
 }
 
 /// How visible a line of text is, going by how far it is from leaving the view.
-fn fade(bounds: Rectangle, viewport: &Rectangle) -> f32 {
+pub fn fade(bounds: Rectangle, viewport: &Rectangle) -> f32 {
     let distance = FADE.min(viewport.height * LARGEST_FADE).max(1.0);
     let above = bounds.y + bounds.height - viewport.y;
     let below = viewport.y + viewport.height - bounds.y;

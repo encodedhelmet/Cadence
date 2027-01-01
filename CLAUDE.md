@@ -61,6 +61,7 @@ It follows the Elm architecture:
 | `ui/sidebar.rs` | The sidebar, and dragging playlists in it |
 | `ui/now_playing.rs`, `ui/up_next.rs` | The bar at the bottom; the panel of what plays next |
 | `ui/lyrics.rs`, `follow.rs`, `lyric_row.rs`, `lyric_timing.rs`, `motion.rs` | Lyrics that follow the music |
+| `ui/lyric_sheet.rs` | Lyrics without times: stanzas, names of sections, and how the lines appear |
 | `app/volume.rs` | The volume, and asking before it gets loud |
 | `ui/virtual_list.rs` | A list that only builds the rows in view |
 | `ui/reorder.rs` | Dragging the rows of that list into another order |

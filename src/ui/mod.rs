@@ -11,6 +11,7 @@ mod format;
 mod header;
 pub mod icons;
 mod lyric_row;
+mod lyric_sheet;
 mod lyric_timing;
 mod lyrics;
 mod menus;
