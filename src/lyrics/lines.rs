@@ -2,7 +2,7 @@
 
 //! Lines and words as the formats have them, and how they become those of `Lyrics`.
 
-use super::{BREAK, Line, Word};
+use super::{Line, Word};
 use std::ops::Range;
 use std::time::Duration;
 
@@ -10,6 +10,9 @@ use std::time::Duration;
 /// `ENOUGH`, as others tell by themselves.
 const USUAL_CHAR: f64 = 120.0;
 const ENOUGH: usize = 4;
+/// No word is sung in less time, in milliseconds. Programs that find the times of words often tell
+/// when its sound begins and take that for its end too, above all if the last note is held.
+const SHORTEST_WORD: u64 = 100;
 
 /// A line with times in milliseconds, of which any may be missing.
 #[derive(Clone, Debug, Default)]
@@ -213,20 +216,19 @@ pub fn finish(mut drafts: Vec<Draft>, duration: Option<Duration>) -> Vec<Line> {
             .or(later.filter(|group| group.empty).map(|group| group.start));
         let later = later.map(|group| group.start);
 
-        let last = draft.words.last();
-        let last_word_end = last.map_or(0, |word| {
-            word.end.or(known).unwrap_or_else(|| {
-                let sung = pace * length(&draft.text[word.text.clone()]);
-                let sung = word.start.saturating_add(sung as u64);
-                let until = later.or(duration.filter(|duration| *duration > word.start));
-                let is_near =
-                    |until: &u64| u128::from(until.saturating_sub(sung)) < BREAK.as_millis();
-                until.filter(is_near).unwrap_or(sung)
-            })
+        let last_word_end = draft.words.last().map_or(0, |word| {
+            let told = word.end.or(known);
+            told.filter(|end| end.saturating_sub(word.start) >= SHORTEST_WORD)
+                .unwrap_or_else(|| {
+                    let sung = pace * length(&draft.text[word.text.clone()]);
+                    let sung = word.start.saturating_add(sung as u64);
+                    later.or(duration).map_or(sung, |until| sung.min(until))
+                })
+                .max(word.start)
         });
         // Two singers may overlap.
         let end = known.or(later).map_or(Duration::MAX, |end| {
-            Duration::from_millis(end.max(last.map_or(0, |word| word.end.unwrap_or(word.start))))
+            Duration::from_millis(end.max(last_word_end))
         });
         lines.push(Line {
             words: words(&draft.words, last_word_end),
@@ -246,9 +248,9 @@ fn pace(drafts: &[(u64, Draft)]) -> f64 {
     for (_, draft) in drafts {
         let nexts = draft.words.iter().skip(1).map(|word| Some(word.start));
         for (word, next) in draft.words.iter().zip(nexts.chain([None])) {
-            if let Some(end) = word.end.or(next) {
-                let time = end.saturating_sub(word.start) as f64;
-                chars.push(time / length(&draft.text[word.text.clone()]));
+            let time = word.end.or(next).map(|end| end.saturating_sub(word.start));
+            if let Some(time) = time.filter(|time| *time >= SHORTEST_WORD) {
+                chars.push(time as f64 / length(&draft.text[word.text.clone()]));
             }
         }
     }
@@ -265,20 +267,37 @@ fn median(mut values: Vec<f64>) -> Option<f64> {
     (values.len() >= ENOUGH).then(|| values[values.len() / 2])
 }
 
-/// A word without an end lasts until the next one, and the last one until `last_end`.
+/// A word without an end lasts until the next one, and the last one until `last_end`. One that is
+/// too short takes some time from the next, or the light would jump over it.
 fn words(drafts: &[DraftWord], last_end: u64) -> Vec<Word> {
     let nexts = drafts.iter().skip(1).map(|word| word.start);
-    drafts
+    let mut times: Vec<_> = drafts
         .iter()
         .zip(nexts.chain([last_end]))
-        .map(|(word, next)| Word {
+        .map(|(word, next)| {
+            let next = next.max(word.start);
+            let end = word.end.unwrap_or(next);
+            (word.start, end.clamp(word.start, next))
+        })
+        .collect();
+    if let Some((start, end)) = times.last_mut() {
+        *end = last_end.max(*start);
+    }
+    for i in 1..times.len() {
+        let (start, end) = times[i - 1];
+        let (next_start, next_end) = times[i];
+        let half = start + next_end.saturating_sub(start) / 2;
+        let least = start
+            .saturating_add(SHORTEST_WORD)
+            .min(half.max(next_start));
+        times[i - 1].1 = end.max(least);
+        times[i].0 = next_start.max(times[i - 1].1);
+    }
+    let words = drafts.iter().zip(times);
+    words
+        .map(|(word, (start, end))| Word {
             text: word.text.clone(),
-            time: time(
-                word.start,
-                word.end
-                    .unwrap_or(next)
-                    .clamp(word.start, next.max(word.start)),
-            ),
+            time: time(start, end),
         })
         .collect()
 }
@@ -350,10 +369,10 @@ mod tests {
             words_until(Draft::new(Some(50_000), "a")),
             until("12000-50000 abcde fghi", "13000-13480 fghi")
         );
-        // Until the next line if there is no long time between them.
+        // But not beyond the next line.
         assert_eq!(
-            words_until(Draft::new(Some(16_000), "a")),
-            until("12000-16000 abcde fghi", "13000-16000 fghi")
+            words_until(Draft::new(Some(13_300), "a")),
+            until("12000-13300 abcde fghi", "13000-13300 fghi")
         );
         // An empty line tells how long the note is held.
         assert_eq!(
@@ -374,5 +393,39 @@ mod tests {
         slow.push(Some(4000), None, "ijkl");
         let words = show_words(&finished(vec![slow])[0]);
         assert_eq!(words[4], "4000-6000 ijkl");
+    }
+
+    /// Words of four letters with these starts and, for the last one, an end.
+    fn sung(starts: &[u64], end: u64) -> Vec<String> {
+        let mut line = Draft {
+            start: Some(starts[0]),
+            ..Draft::default()
+        };
+        for start in starts {
+            line.push(Some(*start), None, "abcd ");
+        }
+        line.push(Some(end), None, "");
+        let words = show_words(&finished(vec![line, Draft::new(Some(30_000), "a")])[0]);
+        words.iter().map(|word| word.replace(" abcd", "")).collect()
+    }
+
+    #[test]
+    fn a_last_word_that_ends_at_once_is_sung_at_the_usual_pace() {
+        let words = sung(&[1000, 1400, 1800, 2200, 2600], 2620);
+        assert_eq!(words[4], "2600-3000");
+        // Others end when the lyrics say so.
+        let words = sung(&[1000, 1400, 1800, 2200, 2600], 2800);
+        assert_eq!(words[4], "2600-2800");
+    }
+
+    #[test]
+    fn no_word_flashes_by() {
+        let words = sung(&[1000, 1020, 1400], 1800);
+        assert_eq!(words, ["1000-1100", "1100-1400", "1400-1800"]);
+        // Two that share a short time get half of it each.
+        let words = sung(&[1000, 1020, 1120], 1800);
+        assert_eq!(words, ["1000-1060", "1060-1160", "1160-1800"]);
+        let words = sung(&[1000, 1000, 1000], 1000);
+        assert!(words[0].starts_with("1000-"));
     }
 }

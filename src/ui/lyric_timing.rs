@@ -2,10 +2,12 @@
 
 //! Which line of the lyrics is being sung, when its words are, and where the breaks are.
 
-use crate::lyrics::{BREAK, Line, Lyrics, Word};
+use crate::lyrics::{Line, Lyrics, Word};
 use std::ops::Range;
 use std::time::Duration;
 
+/// An intro of this length is shown as a break.
+const BREAK: Duration = Duration::from_secs(4);
 /// A word stays marked until the next one if there is no longer pause between them.
 const SHORT_PAUSE: Duration = Duration::from_millis(500);
 
@@ -13,7 +15,7 @@ const SHORT_PAUSE: Duration = Duration::from_millis(500);
 #[derive(Debug, PartialEq, Eq)]
 pub enum Row<'a> {
     Line(&'a Line),
-    /// No line is sung for a while.
+    /// The intro, before anyone sings.
     Break(Range<Duration>),
     /// Between verses of which nobody knows the time.
     Space,
@@ -54,32 +56,28 @@ impl Current {
     }
 }
 
-/// The lines, and the breaks before, between and after them. `duration` is that of the track.
-pub fn rows(lines: &[Line], duration: Option<Duration>) -> Vec<Row<'_>> {
-    let mut rows = Vec::with_capacity(lines.len() + 2);
-    // Of all lines so far, as they may overlap.
-    let mut end = Duration::ZERO;
-    let pause = |from: Duration, to: Duration| {
-        (to.saturating_sub(from) >= BREAK).then_some(Row::Break(from..to))
-    };
+/// The lines, with a break for a long intro. There is none later on: the lyrics do not tell a pause
+/// from a held note, as even the ends that they have are often when that note begins.
+pub fn rows(lines: &[Line]) -> Vec<Row<'_>> {
+    let mut rows = Vec::with_capacity(lines.len() + 1);
     for line in lines {
         match &line.time {
             // Many lyrics mark the end of a line with an empty one.
             Some(_) if is_blank(line) => (),
             Some(time) => {
-                rows.extend(pause(end, time.start));
+                if rows.is_empty() && time.start >= BREAK {
+                    rows.push(Row::Break(Duration::ZERO..time.start));
+                }
                 rows.push(Row::Line(line));
-                end = end.max(time.end);
             }
             None if is_blank(line) => rows.push(Row::Space),
             None => rows.push(Row::Line(line)),
         }
     }
-    rows.extend(duration.and_then(|duration| pause(end, duration)));
     rows
 }
 
-/// The rows being sung. In a short pause, those that ended last stay current until the next one.
+/// The rows being sung. In a pause, those that ended last stay current until the next one.
 pub fn current_rows(rows: &[Row], position: Duration) -> Option<Current> {
     let begun = || {
         rows.iter()
@@ -114,8 +112,7 @@ pub fn pieces(line: &Line) -> Vec<(&str, Option<Range<Duration>>)> {
 /// All moments at which another row or word becomes current, in order.
 pub fn cues(lyrics: &Lyrics) -> Vec<Duration> {
     let mut cues = Vec::new();
-    // Whenever the track ends, there may be a break before.
-    for row in rows(&lyrics.lines, Some(Duration::MAX)) {
+    for row in rows(&lyrics.lines) {
         cues.extend(row.start());
         if let Row::Line(line) = row {
             cues.extend(
@@ -192,7 +189,7 @@ mod tests {
     #[test]
     fn rows_stay_current_until_the_next() {
         let lines = [line("a", 1000..2000), line("b", 5000..6000)];
-        let rows = rows(&lines, None);
+        let rows = rows(&lines);
         let at = |at| current_at(&rows, at);
         assert_eq!([at(0), at(999)], [None, None]);
         assert_eq!(
@@ -211,7 +208,7 @@ mod tests {
             line("Hello", 1000..2000),
             line("b", 3000..4000),
         ];
-        let rows = rows(&lines, None);
+        let rows = rows(&lines);
         let at = |at| current_at(&rows, at).unwrap();
         assert_eq!(at(500), (vec![0], 0..1));
         assert_eq!([at(1500), at(2500)], [0; 2].map(|_| (vec![1, 2], 1..3)));
@@ -229,7 +226,7 @@ mod tests {
             line("(so low)", 7000..9500),
             line("Green hill", 9000..12000),
         ];
-        let rows = rows(&lines, None);
+        let rows = rows(&lines);
         let at = |at| current_at(&rows, at).unwrap();
         assert_eq!(at(1500), (vec![0], 0..1));
         assert_eq!(at(2500), (vec![0, 1], 0..2));
@@ -255,54 +252,35 @@ mod tests {
             line("g", 9500..11000),
             line("h", 10500..10600),
         ];
-        let rows = rows(&lines, Some(ms(20000)));
+        let rows = rows(&lines);
         let spans: Vec<_> = (0..200)
             .filter_map(|i| current_at(&rows, i * 100))
             .map(|(_, span)| span)
             .collect();
         assert!(spans.is_sorted_by_key(|span| span.start));
         assert!(spans.is_sorted_by_key(|span| span.end));
-        assert_eq!(spans.last(), Some(&(8..9)), "the break at the end");
+        assert_eq!(spans.last(), Some(&(6..8)));
     }
 
     #[test]
-    fn long_pauses_become_breaks() {
+    fn blank_lines_are_spaces_only_without_times() {
         let lines = [
-            line("a", 5000..6000),
-            line("", 6000..7000),
-            line("b", 7000..9000),
-            line("", 9000..14000),
-            line("c", 14000..30000),
-            // Sung over the one before.
-            line("d", 15000..16000),
-            line("e", 40000..41000),
+            line("a", 1000..2000),
+            line("", 2000..9000),
+            line("b", 9000..9500),
         ];
-        let until = |end| show(&rows(&lines, end));
-        let shown = [
-            "0-5000",
-            "a",
-            "b",
-            "9000-14000",
-            "c",
-            "d",
-            "30000-40000",
-            "e",
-        ];
-        assert_eq!(until(None), shown);
-        assert_eq!(until(Some(ms(44000))), shown);
-        assert_eq!(until(Some(ms(45000))).last().unwrap(), "41000-45000");
-
+        assert_eq!(show(&rows(&lines)), ["a", "b"]);
         let lines = ["a", "", "b"].map(|text| Line {
             text: text.into(),
             ..Line::default()
         });
-        assert_eq!(show(&rows(&lines, None)), ["a", "", "b"]);
+        assert_eq!(show(&rows(&lines)), ["a", "", "b"]);
     }
 
     /// The rows of LRC in a track of a minute.
     fn rows_of(lrc: &str) -> Vec<String> {
         let duration = Some(Duration::from_secs(60));
-        show(&rows(&crate::lyrics::parse_lrc(lrc, duration), duration))
+        show(&rows(&crate::lyrics::parse_lrc(lrc, duration)))
     }
 
     #[test]
@@ -317,25 +295,15 @@ mod tests {
         // Nor whether the last one is sung until the end.
         let last = format!("{verse}[00:13]Hold");
         assert_eq!(rows_of(&last), texts);
-        // Nor if only the player knows when that is.
-        let lines = crate::lyrics::parse_lrc(&last, None);
-        assert_eq!(show(&rows(&lines, Some(ms(60_000)))), texts);
     }
 
     #[test]
-    fn breaks_the_lyrics_tell_of_stay() {
+    fn only_the_intro_is_a_break() {
+        // The lyrics tell when each line ends, but that is often when its last note begins.
         let lrc =
-            "[00:08]One\n[00:12]\n[00:20]<00:20>Two <00:21>words<00:23>\n[00:40]Three\n[00:50]";
-        let shown = [
-            "0-8000",
-            "One",
-            "12000-20000",
-            "Two words",
-            "23000-40000",
-            "Three",
-            "50000-60000",
-        ];
-        assert_eq!(rows_of(lrc), shown);
+            "[00:08]<00:08>One <00:09>held<00:09.02>\n[00:20]Two\n[00:22]\n[00:40]Three\n[00:42]";
+        assert_eq!(rows_of(lrc), ["0-8000", "One held", "Two", "Three"]);
+        assert_eq!(rows_of("[00:03]One\n[00:20]Two"), ["One", "Two"]);
     }
 
     #[test]
@@ -368,12 +336,12 @@ mod tests {
             source: Source::Local,
             lines: vec![line("a b", 0..600), line("c d", 600..900)],
         };
-        assert_eq!(cues(&lyrics), [0, 600, 900].map(ms));
+        assert_eq!(cues(&lyrics), [0, 600].map(ms));
         lyrics.lines[1].words = vec![Word {
             text: 2..3,
             time: ms(700)..ms(800),
         }];
-        assert_eq!(cues(&lyrics), [0, 600, 700, 800, 900].map(ms));
+        assert_eq!(cues(&lyrics), [0, 600, 700, 800].map(ms));
         assert_eq!(pieces(&lyrics.lines[0]), [("a b", None)]);
         let word = ("c d", Some(ms(700)..ms(800)));
         assert_eq!(pieces(&lyrics.lines[1]), [word]);

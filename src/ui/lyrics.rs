@@ -189,8 +189,7 @@ fn timed<'a>(state: &'a State, lyrics: &'a Lyrics, view: Size) -> Element<'a, Me
     let playback = &state.playback;
     let following = state.lyrics.following;
     let stopped = playback.status == PlayStatus::Stopped;
-    let duration = playback.duration;
-    let rows = rows(&lyrics.lines, duration);
+    let rows = rows(&lyrics.lines);
     let current = if stopped {
         None
     } else {

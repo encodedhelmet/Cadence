@@ -270,7 +270,7 @@ mod tests {
         );
         assert_eq!(show_words(&parsed[0]), ["1200-1500 Red", "1500-2000 kite"]);
         assert_eq!(show_words(&parsed[1]), ["1600-1800 (so", "1800-2500 high)"]);
-        assert_eq!(show_words(&parsed[2]), ["3000-4000 Blue", "4000-5000 boat"]);
+        assert_eq!(show_words(&parsed[2]), ["3000-4000 Blue", "4000-4700 boat"]);
         assert!(parsed[5].words.is_empty());
         assert_eq!(
             show_words(&parsed[6]),
