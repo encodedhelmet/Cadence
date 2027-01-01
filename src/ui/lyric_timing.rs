@@ -299,6 +299,45 @@ mod tests {
         assert_eq!(show(&rows(&lines, None)), ["a", "", "b"]);
     }
 
+    /// The rows of LRC in a track of a minute.
+    fn rows_of(lrc: &str) -> Vec<String> {
+        let duration = Some(Duration::from_secs(60));
+        show(&rows(&crate::lyrics::parse_lrc(lrc, duration), duration))
+    }
+
+    #[test]
+    fn a_held_note_is_no_break() {
+        let verse = "[00:01]One of them\n[00:05]Two of them\n[00:09]Three of them\n";
+        // Nothing tells whether "hold" is sung until the next line.
+        let lines = format!("{verse}[00:13]Hold\n[00:30]Next line\n[00:57]Last");
+        let texts = ["One of them", "Two of them", "Three of them", "Hold"];
+        assert_eq!(rows_of(&lines)[..5], [&texts[..], &["Next line"]].concat());
+        let words = format!("{verse}[00:13]<00:13>I <00:14>hold\n[00:30]Next line\n[00:57]Last");
+        assert_eq!(rows_of(&words)[3..5], ["I hold", "Next line"]);
+        // Nor whether the last one is sung until the end.
+        let last = format!("{verse}[00:13]Hold");
+        assert_eq!(rows_of(&last), texts);
+        // Nor if only the player knows when that is.
+        let lines = crate::lyrics::parse_lrc(&last, None);
+        assert_eq!(show(&rows(&lines, Some(ms(60_000)))), texts);
+    }
+
+    #[test]
+    fn breaks_the_lyrics_tell_of_stay() {
+        let lrc =
+            "[00:08]One\n[00:12]\n[00:20]<00:20>Two <00:21>words<00:23>\n[00:40]Three\n[00:50]";
+        let shown = [
+            "0-8000",
+            "One",
+            "12000-20000",
+            "Two words",
+            "23000-40000",
+            "Three",
+            "50000-60000",
+        ];
+        assert_eq!(rows_of(lrc), shown);
+    }
+
     #[test]
     fn pieces_have_the_times_of_the_words() {
         let word = |text, time: Range<u64>| Word {
