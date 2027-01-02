@@ -3,7 +3,8 @@
 //! The lyrics of the current track, shown in place of the page.
 
 use super::follow::{self, Follow};
-use super::lyric_row::{COMING, Content, LyricRow};
+use super::lyric_row::{COMING, Content, FADE, LARGEST_FADE, LINE_HEIGHT, LyricRow, SMALL};
+use super::lyric_sheet::{Part, SheetLine, parts};
 use super::lyric_timing::{Current, Row, current_rows, is_blank, is_right_to_left, pieces, rows};
 use super::motion::Playhead;
 use super::{format, icon_button, icons, page_padding, placeholder, row_class, scroll_gutter};
@@ -14,18 +15,22 @@ use crate::model::{ContextPage, LyricsStatus, PlayStatus, State};
 use cosmic::iced::core::text::{LineHeight, Wrapping};
 use cosmic::iced::widget::{Scrollable, stack};
 use cosmic::iced::{Alignment, Length, Padding, Size};
-use cosmic::{Element, Renderer, Theme, theme, widget};
+use cosmic::{Element, Renderer, Theme, font, theme, widget};
 use std::borrow::Cow;
 use std::ops::Range;
 
 /// The text is no wider than this, to be easy to read.
 const MAX_WIDTH: f32 = 760.0;
-/// From this width timed text is largest, and below the other it is smallest.
+/// From this width text is largest, and below the other it is smallest.
 const WIDE: f32 = 800.0;
 const NARROW: f32 = 520.0;
 /// Below this height the heading has no second line.
 const SHORT: f32 = 280.0;
-const PLAIN_SIZE: f32 = 18.0;
+/// How visible text without times is, all of it equally.
+const PLAIN_OPACITY: f32 = 0.9;
+/// For the names of sections.
+const LABEL_SIZE: f32 = 14.0;
+const LABEL_OPACITY: f32 = 0.7;
 
 pub fn view(state: &State) -> Element<'_, Message> {
     widget::responsive(|size| {
@@ -38,7 +43,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
             Some(lyrics) if is_timed(lyrics) => {
                 widget::responsive(|size| timed(state, lyrics, size)).into()
             }
-            Some(lyrics) => plain(state, lyrics),
+            Some(lyrics) => widget::responsive(|size| plain(state, lyrics, size)).into(),
             None if short => widget::scrollable(placeholder(state, short)).into(),
             None => placeholder(state, short),
         };
@@ -141,29 +146,66 @@ fn heading(state: &State, short: bool) -> Element<'_, Message> {
         .into()
 }
 
-/// Lyrics without times, as text to read and scroll.
-fn plain<'a>(state: &State, lyrics: &'a Lyrics) -> Element<'a, Message> {
-    let lines = lyrics.lines.iter().map(|line| {
-        if is_blank(line) {
-            return widget::space::vertical().height(PLAIN_SIZE).into();
-        }
-        widget::text(line.text.as_str())
-            .size(PLAIN_SIZE)
-            .line_height(LineHeight::Relative(1.6))
+/// Lyrics without times, to read and scroll. They look like timed ones that nobody sings.
+fn plain<'a>(state: &State, lyrics: &'a Lyrics, view: Size) -> Element<'a, Message> {
+    let spacing = theme::spacing();
+    let size = text_size(view.width) * SMALL;
+    let between_lines = spacing.space_xxs;
+    let between_stanzas = if view.width < NARROW || view.height < SHORT {
+        spacing.space_m
+    } else {
+        spacing.space_l
+    };
+    // The column has its own spacing on both sides of the gap.
+    let gap = between_stanzas.saturating_sub(2 * between_lines);
+
+    let elements = parts(&lyrics.lines).into_iter().map(|part| {
+        let (text, size, opacity, right_to_left) = match part {
+            Part::Gap => return widget::space::vertical().height(gap).into(),
+            Part::Label {
+                text,
+                right_to_left,
+            } => (text, LABEL_SIZE, LABEL_OPACITY, right_to_left),
+            Part::Line(text) => (text, size, PLAIN_OPACITY, is_right_to_left(text)),
+        };
+        let text = widget::text(text)
+            .size(size)
+            .font(font::semibold())
+            .line_height(LineHeight::Relative(LINE_HEIGHT))
             .wrapping(Wrapping::WordOrGlyph)
-            .align_x(if is_right_to_left(&line.text) {
+            .align_x(if right_to_left {
                 Alignment::End
             } else {
                 Alignment::Start
             })
-            .width(Length::Fill)
-            .into()
+            .width(Length::Fill);
+        let track = state.lyrics.track.clone();
+        SheetLine::new(text, track, size * LINE_HEIGHT, opacity).into()
     });
-    let spacing = theme::spacing();
-    let lines = widget::column::with_children(lines)
-        .padding([0, spacing.space_xs, spacing.space_l, spacing.space_xs])
+    // The first and the last line are clear of where they fade.
+    let fade = FADE.min(view.height * LARGEST_FADE);
+    let lines = widget::column::with_children(elements)
+        .spacing(between_lines)
+        .padding(
+            Padding::from([0, spacing.space_xs])
+                .top((fade - LABEL_SIZE * LINE_HEIGHT).max(0.0))
+                .bottom(fade),
+        )
         .max_width(MAX_WIDTH);
-    scrollable(state, lines.into()).into()
+    scrollable(state, lines.into())
+        .class(theme::iced::Scrollable::Minimal)
+        .into()
+}
+
+/// The size of a line while it is sung.
+fn text_size(width: f32) -> f32 {
+    if width >= WIDE {
+        32.0
+    } else if width >= NARROW {
+        28.0
+    } else {
+        24.0
+    }
 }
 
 /// A new one for each track, so that each starts at the top.
@@ -195,13 +237,7 @@ fn timed<'a>(state: &'a State, lyrics: &'a Lyrics, view: Size) -> Element<'a, Me
     } else {
         current_rows(&rows, playback.position)
     };
-    let size = if view.width >= WIDE {
-        32.0
-    } else if view.width >= NARROW {
-        28.0
-    } else {
-        24.0
-    };
+    let size = text_size(view.width);
     let playhead = Playhead {
         position: playback.position,
         playing: playback.status == PlayStatus::Playing,
