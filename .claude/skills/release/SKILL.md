@@ -39,11 +39,13 @@ Wait in the background until **all** of these have passed on the latest commit: 
 
 If one fails, read its log. Run it again if the network was at fault. Otherwise stop and report.
 
-Then merge with `gh pr merge --merge --delete-branch`.
+A wait that has ended does not mean that the checks have passed. Read the result of each yourself, and only then merge, with a separate command: `gh pr merge --merge --match-head-commit <commit>`. Never put the check, the merge and the tag into one script, as a mistake in its conditions publishes a version that was not checked.
 
 ## 4. Tag
 
-The tag is what publishes, and a published version cannot be taken back. Check first that the merge commit is on `origin/main` and that `Cargo.toml` has the version there. Then tag that commit, not whatever is checked out:
+The tag is what publishes, and a published version cannot be taken back. If it was pushed too early, delete it on GitHub at once: the release job fails without it. Wait for that run to end before pushing the tag again.
+
+Check first that the merge commit is on `origin/main` and that `Cargo.toml` has the version there. Then tag that commit, not whatever is checked out:
 
 ```sh
 git fetch origin

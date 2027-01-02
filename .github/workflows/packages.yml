@@ -51,19 +51,20 @@ jobs:
     runs-on: ubuntu-latest
     # The oldest supported Fedora, so that the one package also installs on newer ones.
     container: registry.fedoraproject.org/fedora:44
+    # Cisco serves one package itself and is not always there. Without it, Fedora's noopenh264 does.
     steps:
       - name: Install packaging tools
-        run: dnf install -y git just cargo rpm-build dnf5-plugins
+        run: dnf install -y --disablerepo=fedora-cisco-openh264 git just cargo rpm-build dnf5-plugins
       - uses: actions/checkout@v7
       - name: Install build dependencies
-        run: dnf builddep -y packaging/rpm/cadence.spec
+        run: dnf builddep -y --disablerepo=fedora-cisco-openh264 packaging/rpm/cadence.spec
       - name: Build
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           just rpm
           mv target/rpmbuild/RPMS/x86_64/cadence-[0-9]*.rpm .
       - name: Check that the package installs
-        run: dnf install -y ./cadence-*.rpm
+        run: dnf install -y --disablerepo=fedora-cisco-openh264 ./cadence-*.rpm
       - uses: actions/upload-artifact@v7
         with:
           name: cadence-rpm
