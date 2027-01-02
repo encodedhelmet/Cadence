@@ -4,21 +4,30 @@ A music player for the COSMIC desktop, written in Rust with libcosmic (iced) and
 
 ## Development environment
 
-The tools and libraries come from the dev shell of `flake.nix`, defined in `nix/shell.nix`. Do not use toolbox or install anything on the system. Outside the shell there is no `cargo` or `just`, so run every command below through it:
+Development is on an atomic Fedora, so the tools and libraries are in a toolbox container named `cadence`. Do not install anything on the system itself. Outside the container there is no `cargo` or `just`, so run every command below through it:
 
 ```sh
-nix develop -c just check
+toolbox run -c cadence just check
 ```
 
-- The shell takes its libraries and GStreamer plugins from `nix/package.nix`. Add those that Cadence needs there, and tools that only development needs to `nix/shell.nix`.
-- Nix only sees files that git tracks, so `git add` a new file before using it in the flake.
-- `flake.lock` pins the versions, Rust's included. `nix flake update` changes them for the Nix package too, so do that on a branch of its own.
-- CI checks with the Rust of Fedora, which can be another version, so its lints can differ.
-- The shell has no tools for the Flatpak, RPM, Debian and Arch packages. GitHub Actions builds these.
+If the container does not exist, create it with the packages that CI uses, and the icons and codecs for running the app:
+
+```sh
+toolbox create cadence
+toolbox run -c cadence sudo dnf install -y git just cargo clippy rustfmt gcc \
+    desktop-file-utils libappstream-glib gstreamer1-devel gstreamer1-plugins-base-devel \
+    gstreamer1-plugins-good libxkbcommon-devel wayland-devel \
+    cosmic-icon-theme gstreamer1-plugin-libav
+```
+
+- When Cadence needs another library or GStreamer plugin, add it to `.github/workflows/ci.yml`, the packages in `packaging/`, `nix/package.nix` and the lists in `README.md` too.
+- CI checks with the Rust of Fedora as well, but its release can differ from that of the container, and so can its lints.
+- `flake.nix` and `nix/` stay for users of NixOS. `flake.lock` pins their versions, so run `nix flake update`, which needs Nix, on a branch of its own.
+- GitHub Actions builds the Flatpak, RPM, Debian, Arch and Nix packages. The container has no tools for these.
 
 ## Commands
 
-Inside the dev shell:
+Inside the container:
 
 ```sh
 just build-debug      # debug build
