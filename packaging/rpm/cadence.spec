@@ -1,7 +1,7 @@
 %global appid com.github.encodedhelmet.Cadence
 
 Name:           cadence
-Version:        1.1.2
+Version:        1.1.3
 Release:        1%{?dist}
 Summary:        Music player for the COSMIC desktop
 
@@ -75,6 +75,11 @@ appstream-util validate-relax --nonet %{buildroot}%{_metainfodir}/%{appid}.metai
 %{_metainfodir}/%{appid}.metainfo.xml
 
 %changelog
+* Fri Jan 01 2027 encodedhelmet - 1.1.3-1
+- Show lyrics without times in large text, with clear verses and names of sections
+- Only show dots for the intro, so that they no longer appear while a note is held
+- Light up words more evenly if the lyrics have bad times for them
+
 * Thu Dec 31 2026 encodedhelmet - 1.1.2-1
 - Show the volume as a percentage, and optionally ask before it gets loud
 - Export the settings and playlists to a backup file, and import them again
