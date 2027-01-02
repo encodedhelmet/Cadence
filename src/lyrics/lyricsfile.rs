@@ -132,7 +132,7 @@ plain: |
                 "1000-2500 I've been",
                 "3000-4000 No words",
                 "4000-5000 ",
-                "5000-9000 1999",
+                "5000- 1999",
             ]
         );
         assert_eq!(show_words(&lines[0]), ["1040-1500 I've", "1500-2000 been"]);
@@ -179,7 +179,7 @@ plain: |
         );
         assert_eq!(show_words(&lines[0]), ["1200-1500 Red", "1500-2000 kite"]);
         assert_eq!(show_words(&lines[1]), ["1600-1800 so", "1800-2500 high"]);
-        assert_eq!(show_words(&lines[2]), ["3000-4000 Blue", "4000-5000 boat"]);
+        assert_eq!(show_words(&lines[2]), ["3000-4000 Blue", "4000-4700 boat"]);
         assert_eq!(show_words(&lines[4]), ["6000-7000 One", "7000-8000 more"]);
         let text = "lines: [{text: 'v1: a', start_ms: 1}, {text: b, start_ms: 2}, \
             {text: c, start_ms: 3}]";

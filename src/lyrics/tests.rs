@@ -6,7 +6,7 @@ use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Lines with their times in milliseconds.
+/// Lines with their times in milliseconds. There is no end for one that lasts as long as the track.
 pub fn show(lines: &[Line]) -> Vec<String> {
     let show = |line: &Line| match &line.time {
         Some(time) => format!("{} {}", range(time), line.text),
@@ -21,7 +21,8 @@ pub fn show_words(line: &Line) -> Vec<String> {
 }
 
 fn range(time: &Range<Duration>) -> String {
-    format!("{}-{}", time.start.as_millis(), time.end.as_millis())
+    let end = (time.end != Duration::MAX).then(|| time.end.as_millis().to_string());
+    format!("{}-{}", time.start.as_millis(), end.unwrap_or_default())
 }
 
 struct Fixture {
@@ -88,7 +89,7 @@ async fn timed_local_lyrics_are_enough() {
     let fixture = Fixture::new();
     fixture.write("song.lrc", "[00:01]Local");
     let found = fixture.load(true, Some("[00:01]Online")).await.unwrap();
-    assert_eq!(found, ["local", "1000-7000 Local"]);
+    assert_eq!(found, ["local", "1000- Local"]);
     assert_eq!(fixture.requests(), 0);
     let mut files: Vec<_> = fs::read_dir(fixture.dir.path().join("music"))
         .unwrap()
@@ -116,7 +117,7 @@ async fn untimed_local_lyrics_are_a_fallback() {
 
     let fixture = Fixture::new();
     fixture.write("song.lrc", "Local");
-    let online = ["LRCLIB", "1000-7000 a"];
+    let online = ["LRCLIB", "1000- a"];
     assert_eq!(fixture.load(true, Some("[00:01]a")).await.unwrap(), online);
 }
 
@@ -127,7 +128,7 @@ async fn answers_are_saved_but_failures_are_not() {
     assert_eq!(fixture.requests(), 0, "not allowed");
     assert!(fixture.load(true, None).await.is_err());
     assert_eq!(fixture.requests(), 1);
-    let found = ["LRCLIB", "1000-7000 a"];
+    let found = ["LRCLIB", "1000- a"];
     assert_eq!(fixture.load(true, Some("[00:01]a")).await.unwrap(), found);
     assert_eq!(fixture.requests(), 2);
     // From now on without the network.
@@ -151,7 +152,7 @@ async fn answers_are_saved_but_failures_are_not() {
 #[tokio::test]
 async fn markers_of_singers_are_hidden_in_every_source() {
     let text = "[00:01]v1: Red kite\n[00:02]v2: Blue boat";
-    let shown = |source| [source, "1000-2000 Red kite", "2000-8000 Blue boat"];
+    let shown = |source| [source, "1000-2000 Red kite", "2000- Blue boat"];
     let fixture = Fixture::new();
     fixture.write("song.lrc", text);
     assert_eq!(fixture.load(false, None).await.unwrap(), shown("local"));

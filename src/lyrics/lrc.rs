@@ -180,14 +180,14 @@ mod tests {
                 "1500-3250 One",
                 "3250-5000 Two",
                 "5000-7500 ",
-                "7500-13500 Again",
-                "60123-66123 Again",
+                "7500-60123 Again",
+                "60123- Again",
             ]
         );
         // Old Mac line ends too.
-        assert_eq!(lines("[00:01]a\r[00:02]b"), ["1000-2000 a", "2000-8000 b"]);
+        assert_eq!(lines("[00:01]a\r[00:02]b"), ["1000-2000 a", "2000- b"]);
         let unknown = parse("[00:01]a", None);
-        assert_eq!(show(&unknown), ["1000-11000 a"]);
+        assert_eq!(show(&unknown), ["1000- a"]);
     }
 
     #[test]
@@ -198,8 +198,8 @@ mod tests {
             [
                 "1000-4000 Hallo",
                 "1000-4000 Hello",
-                "4000-10000 Welt",
-                "4000-10000 World",
+                "4000- Welt",
+                "4000- World",
             ]
         );
     }
@@ -207,11 +207,11 @@ mod tests {
     #[test]
     fn applies_the_offset_to_everything() {
         let text = "[00:01]a\n[00:05]<00:05>b <00:06>c\n[offset: +1500]";
-        assert_eq!(lines(text), ["0-3500 a", "3500-10500 b c"]);
+        assert_eq!(lines(text), ["0-3500 a", "3500- b c"]);
         let words = show_words(&parse(text, None)[1]);
-        assert_eq!(words, ["3500-4500 b", "4500-13500 c"]);
-        assert_eq!(lines("[offset:-500]\n[00:01]a"), ["1500-7500 a"], "later");
-        assert_eq!(lines("[offset:soon]\n[00:01]a"), ["1000-7000 a"]);
+        assert_eq!(words, ["3500-4500 b", "4500-4620 c"]);
+        assert_eq!(lines("[offset:-500]\n[00:01]a"), ["1500- a"], "later");
+        assert_eq!(lines("[offset:soon]\n[00:01]a"), ["1000- a"]);
     }
 
     #[test]
@@ -224,7 +224,7 @@ mod tests {
             [
                 "10000-12000 It’s só easy",
                 "20000-30000 First second",
-                "30000-40000 No line",
+                "30000- No line",
             ]
         );
         assert_eq!(
@@ -238,7 +238,7 @@ mod tests {
         );
         assert_eq!(
             show_words(&parsed[1]),
-            ["20000-21000 First", "21000-30000 second"]
+            ["20000-21000 First", "21000-22500 second"]
         );
         // The same with the other brackets.
         let square = parse("[00:01]Hello [00:02]world[00:03]", None);
@@ -264,25 +264,25 @@ mod tests {
                 "3000-5000 Blue boat",
                 "5000-6000 Both",
                 "6000-7000 ",
-                "7000-10375 Green hill",
-                "20000-24000 Green hill",
+                "7000-20000 Green hill",
+                "20000- Green hill",
             ]
         );
         assert_eq!(show_words(&parsed[0]), ["1200-1500 Red", "1500-2000 kite"]);
         assert_eq!(show_words(&parsed[1]), ["1600-1800 (so", "1800-2500 high)"]);
-        assert_eq!(show_words(&parsed[2]), ["3000-4000 Blue", "4000-5000 boat"]);
+        assert_eq!(show_words(&parsed[2]), ["3000-4000 Blue", "4000-4700 boat"]);
         assert!(parsed[5].words.is_empty());
         assert_eq!(
             show_words(&parsed[6]),
-            ["20000-21000 Green", "21000-24000 hill"]
+            ["20000-21000 Green", "21000-21700 hill"]
         );
         // A marker that has a time like a word.
         let parsed = parse("[00:01]<00:01>v1: <00:02>Red <00:03>kite", None);
-        assert_eq!(show_words(&parsed[0]), ["2000-3000 Red", "3000-11000 kite"]);
+        assert_eq!(show_words(&parsed[0]), ["2000-3000 Red", "3000-3480 kite"]);
         // Without times for words, or without any.
         assert_eq!(
             lines("Title\n[00:01]v1:Red kite\n[00:02]\n[00:03]v2: Blue boat"),
-            ["1000-2000 Red kite", "2000-3000 ", "3000-9000 Blue boat"]
+            ["1000-2000 Red kite", "2000-3000 ", "3000- Blue boat"]
         );
         assert_eq!(
             lines("v1: Red kite\n\nv2: Blue boat\n[bg: so high]"),
@@ -313,7 +313,7 @@ mod tests {
         // Only the first one is a marker.
         assert_eq!(
             lines("[00:01]v1: <00:01>v2: <00:02>the <00:03>rocket"),
-            ["1000-9000 v2: the rocket"]
+            ["1000- v2: the rocket"]
         );
     }
 

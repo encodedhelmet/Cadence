@@ -10,7 +10,7 @@ A music player for the [COSMIC](https://system76.com/cosmic) desktop, written in
 - **Covers:** see them beside songs and albums, taken from the tags or from an image in the same folder.
 - **Playback:** line up tracks in a queue, shuffle them, and repeat one or all. “Up next” shows what is coming, from any page: skip ahead to a track, reshuffle the rest or remove what you do not want.
 - **Volume:** see it as a percentage. If you turn on the warning in the settings, Cadence asks before you raise the volume above a limit, 60% unless you change it.
-- **Lyrics:** read along in time with the music, word by word where the lyrics have times for words. Dots count down long pauses. They come from your files or are looked up online.
+- **Lyrics:** read along in time with the music, word by word where the lyrics have times for words. Dots count down a long intro. They come from your files or are looked up online.
 - **Playlists:** create, import and export them. Drag them into order in the sidebar, and drag the tracks within them. Cadence reads and writes M3U8, M3U, PLS, XSPF and WPL files, and matches imported tracks to your library.
 - **Backup:** export your settings and playlists to a file, and import it on this or another computer.
 - **Selection:** select several tracks to queue them, add them to a playlist or remove them together.

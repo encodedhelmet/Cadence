@@ -24,8 +24,6 @@ use tokio::task::spawn_blocking;
 
 /// Larger files are not lyrics.
 const MAX_FILE_SIZE: u64 = 1024 * 1024;
-/// A pause of this length between lines is shown as a break.
-pub const BREAK: Duration = Duration::from_secs(4);
 
 /// Where lyrics came from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,13 +45,14 @@ pub struct Lyrics {
 pub struct Line {
     /// Empty in an instrumental break.
     pub text: String,
-    /// `None` when the lyrics are not timed.
+    /// `None` when the lyrics are not timed. Ends with the next line if the source has no end for
+    /// it, and at `Duration::MAX` if there is none either.
     pub time: Option<Range<Duration>>,
     /// In order; empty when the source has no times for words.
     pub words: Vec<Word>,
 }
 
-/// A word with a time from the source, never a guessed one.
+/// A word with a time from the source. Only the end of the last one in a line may be a guess.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Word {
     /// Bytes of `Line::text`.
@@ -215,5 +214,7 @@ fn read(path: &Path) -> Option<String> {
     Some(decode_utf16(&bytes).unwrap_or_else(|| text(&bytes)))
 }
 
+#[cfg(test)]
+pub use lrc::parse as parse_lrc;
 #[cfg(test)]
 mod tests;
