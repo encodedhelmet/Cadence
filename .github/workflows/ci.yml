@@ -13,9 +13,11 @@ jobs:
     runs-on: ubuntu-latest
     container: registry.fedoraproject.org/fedora:45
     steps:
+      # Cisco serves one package itself and is not always there. Without it, Fedora's noopenh264 does.
       - name: Install build dependencies
         run: >-
-          dnf install -y git just cargo clippy rustfmt gcc desktop-file-utils libappstream-glib
+          dnf install -y --disablerepo=fedora-cisco-openh264
+          git just cargo clippy rustfmt gcc desktop-file-utils libappstream-glib
           gstreamer1-devel gstreamer1-plugins-base-devel gstreamer1-plugins-good
           libxkbcommon-devel wayland-devel
       - uses: actions/checkout@v7
